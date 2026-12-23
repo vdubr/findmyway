@@ -28,6 +28,12 @@ jobs:
       - name: Unit tests
         run: npx vitest run
 
-      # tsconfig.json je jen rozcestník (files: []), --noEmit by nic nezkontroloval
-      - name: TypeScript check
-        run: npx tsc -b
+      # Stejný příkaz jako na Vercelu (tsc -b + vite build); hodnoty jsou jen zástupné
+      - name: TypeScript check & build
+        run: npm run build
+        env:
+          VITE_SUPABASE_URL: https://example.supabase.co
+          VITE_SUPABASE_ANON_KEY: ci-placeholder
+
+      - name: Audit produkčních závislostí
+        run: npm audit --omit=dev --audit-level=high

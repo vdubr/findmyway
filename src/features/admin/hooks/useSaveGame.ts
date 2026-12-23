@@ -3,12 +3,33 @@
 
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { createGame, deleteGame, saveGameCheckpoints, updateGame } from '../../../lib/api';
+import {
+  createGame,
+  deleteGame,
+  saveGameCheckpoints,
+  updateGame,
+  uploadCheckpointImage,
+} from '../../../lib/api';
 import { toUserMessage } from '../../../lib/errors';
-import { toSaveCheckpointInput, useGameEditorStore } from '../store/gameEditorStore';
+import {
+  type TempCheckpoint,
+  toSaveCheckpointInput,
+  useGameEditorStore,
+} from '../store/gameEditorStore';
 
 // Přehled her se zapnutým filtrem konceptů (viz HomePage)
 export const SAVED_DRAFTS_URL = '/games?draft=true';
+
+// Nahraje obrázky vybrané ještě před založením hry a doplní jejich URL
+function uploadPendingImages(gameId: string, checkpoints: TempCheckpoint[]) {
+  return Promise.all(
+    checkpoints.map(async (cp) => {
+      if (!cp.pendingImage) return cp;
+      const imageUrl = await uploadCheckpointImage(gameId, cp.tempId, cp.pendingImage);
+      return { ...cp, content: { ...cp.content, image_url: imageUrl }, pendingImage: null };
+    })
+  );
+}
 
 interface UseSaveGameReturn {
   isSaving: boolean;
@@ -41,9 +62,10 @@ export function useSaveGame(): UseSaveGameReturn {
         settings: currentGame.settings,
       });
 
-      // 2. Checkpointy jedním RPC (transakce) – při selhání smazat hru, ať nezůstane prázdná
+      // 2. Obrázky a pak checkpointy jedním RPC (transakce) – při selhání smazat hru, ať nezůstane prázdná
       try {
-        await saveGameCheckpoints(createdGame.id, tempCheckpoints.map(toSaveCheckpointInput));
+        const checkpoints = await uploadPendingImages(createdGame.id, tempCheckpoints);
+        await saveGameCheckpoints(createdGame.id, checkpoints.map(toSaveCheckpointInput));
       } catch (checkpointErr) {
         await deleteGame(createdGame.id).catch(() => {
           // Rollback selhal – hra zůstane v DB bez checkpointů, uživatel ji může smazat ručně

@@ -28,6 +28,8 @@ export interface TempCheckpoint {
   secret_solution: SecretSolution | null;
   puzzle_answer: string | null;
   is_fake?: boolean; // Falešný checkpoint (zatím bez vlivu na průběh hry)
+  // Obrázek čekající na uložení nové hry – storage povolí nahrání až do existující hry
+  pendingImage?: File | null;
 }
 
 interface GameEditorState {

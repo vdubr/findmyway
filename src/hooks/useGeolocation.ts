@@ -30,12 +30,13 @@ export function useGeolocation(): UseGeolocationReturn {
     }
   }, []);
 
-  const handleSuccess = useCallback((pos: GeolocationPosition) => {
+  const handleSuccess = useCallback((pos: GeolocationPosition, approximate = false) => {
     setPosition({
       latitude: pos.coords.latitude,
       longitude: pos.coords.longitude,
       accuracy: pos.coords.accuracy,
       timestamp: pos.timestamp,
+      approximate,
     });
     setError(null);
     setLoading(false);
@@ -77,7 +78,7 @@ export function useGeolocation(): UseGeolocationReturn {
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         if (!mountedRef.current || hasWatchFixRef.current) return;
-        handleSuccess(pos);
+        handleSuccess(pos, true);
       },
       () => {
         // Záměrně ignorováno – chybu (např. zamítnutí přístupu) nahlásí watchPosition

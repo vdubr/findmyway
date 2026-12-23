@@ -62,10 +62,24 @@ export default function CheckpointEditor({ open, onClose }: CheckpointEditorProp
       setFormData(selectedCheckpoint);
       setHasSecretSolution(!!selectedCheckpoint.secret_solution);
       setImagePreview(selectedCheckpoint.content?.image_url || null);
-      setImageFile(null);
+      setImageFile(selectedCheckpoint.pendingImage ?? null);
       setImageError(null);
     }
   }, [selectedCheckpointId]);
+
+  // Náhled vybraného, zatím nenahraného souboru
+  useEffect(() => {
+    if (!imageFile) return;
+    let cancelled = false;
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      if (!cancelled) setImagePreview(reader.result as string);
+    };
+    reader.readAsDataURL(imageFile);
+    return () => {
+      cancelled = true;
+    };
+  }, [imageFile]);
 
   if (!selectedCheckpoint) return null;
 
@@ -117,6 +131,7 @@ export default function CheckpointEditor({ open, onClose }: CheckpointEditorProp
         image_url: imageUrl,
       },
       secret_solution: hasSecretSolution ? formData.secret_solution || null : null,
+      pendingImage: currentGame?.id ? null : imageFile,
     };
 
     updateTempCheckpoint(selectedCheckpointId, finalFormData);
@@ -155,13 +170,6 @@ export default function CheckpointEditor({ open, onClose }: CheckpointEditorProp
 
     setImageFile(file);
     setImageError(null);
-
-    // Vytvoř preview
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      setImagePreview(reader.result as string);
-    };
-    reader.readAsDataURL(file);
   };
 
   const handleImageDelete = () => {
@@ -173,18 +181,18 @@ export default function CheckpointEditor({ open, onClose }: CheckpointEditorProp
   };
 
   const handleImageUpload = async (): Promise<{ ok: true; url: string | null } | { ok: false }> => {
-    if (!imageFile) return { ok: true, url: formData.content?.image_url || null };
+    // U neuložené hry obrázek počká v editoru, nahraje ho až uložení hry (useSaveGame)
+    if (!imageFile || !currentGame?.id) {
+      return { ok: true, url: formData.content?.image_url || null };
+    }
 
     setUploadingImage(true);
     setImageError(null);
 
     try {
-      // Pro upload potřebujeme gameId a checkpointId
-      // Pro existující hru použijeme reálné ID, pro novou hru 'temp'
-      const gameId = currentGame?.id || 'temp';
       const checkpointId = selectedCheckpointId || 'temp';
 
-      const imageUrl = await uploadCheckpointImage(gameId, checkpointId, imageFile);
+      const imageUrl = await uploadCheckpointImage(currentGame.id, checkpointId, imageFile);
       setUploadingImage(false);
       return { ok: true, url: imageUrl };
     } catch (err) {
@@ -316,17 +324,6 @@ export default function CheckpointEditor({ open, onClose }: CheckpointEditorProp
             onChange={(e) => handleChange('radius', Number(e.target.value))}
             inputProps={{ min: 5, max: 100 }}
             helperText="Jak blízko musí hráč být (5-100m)"
-          />
-
-          {/* Is Fake Checkpoint */}
-          <FormControlLabel
-            control={
-              <Switch
-                checked={formData.is_fake || false}
-                onChange={(e) => handleChange('is_fake', e.target.checked)}
-              />
-            }
-            label="Falešný checkpoint (nebude se počítat k dokončení hry)"
           />
 
           {/* Obrázek */}

@@ -1,7 +1,10 @@
 import type { Session, User } from '@supabase/supabase-js';
 import type { ReactNode } from 'react';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { getProfile } from '../../lib/api';
+import { rememberUserId } from '../../lib/currentUser';
 import { clearAllOfflineData } from '../../lib/offlineStorage';
+import { syncPendingSessions } from '../../lib/playerSessions';
 import { supabase } from '../../lib/supabase';
 import type { Profile } from '../../types';
 
@@ -40,11 +43,10 @@ export function AuthProvider({ children }: AuthProviderProps) {
   const loadProfile = async (userId: string) => {
     const requestId = ++profileRequestRef.current;
     try {
-      const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).single();
+      const data = await getProfile(userId);
       if (requestId !== profileRequestRef.current) return;
 
-      if (error) throw error;
-      setProfile(data as Profile);
+      setProfile(data);
       profileUserIdRef.current = userId;
     } catch (error) {
       if (requestId !== profileRequestRef.current) return;
@@ -116,6 +118,7 @@ export function AuthProvider({ children }: AuthProviderProps) {
     setProfile(null);
     setSession(null);
     profileUserIdRef.current = null;
+    rememberUserId(null);
     // Cache může obsahovat drafty odhlášeného uživatele včetně řešení úkolů (sdílené zařízení)
     clearAllOfflineData().catch((err) => console.warn('Nepodařilo se smazat offline data:', err));
   };
@@ -131,6 +134,14 @@ export function AuthProvider({ children }: AuthProviderProps) {
       setUser(session?.user ?? null);
 
       const userId = session?.user.id ?? null;
+      if (userId) {
+        rememberUserId(userId);
+        // Postup odehraný offline se po obnovení přihlášení dostane do DB. Mimo tento callback:
+        // volání supabase.auth uvnitř onAuthStateChange by se zablokovalo.
+        setTimeout(() => void syncPendingSessions(), 0);
+      } else if (event === 'SIGNED_OUT') {
+        rememberUserId(null);
+      }
       if (!userId) {
         profileRequestRef.current++;
         profileUserIdRef.current = null;

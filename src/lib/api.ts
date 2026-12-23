@@ -22,15 +22,10 @@ import {
   isAnonymousSessionId,
   updateAnonymousSession,
 } from './anonymousSessions';
+import { getCurrentUserId } from './currentUser';
 import type { Json } from './database.types';
-import {
-  EMPTY_SESSION_METADATA,
-  toCheckpoint,
-  toCheckpointWithSecret,
-  toGame,
-  toGameSession,
-  toGameWithCreator,
-} from './mappers';
+import { toCheckpoint, toCheckpointWithSecret, toGame, toGameWithCreator } from './mappers';
+import { errorCode, isNetworkError, isOffline, TimeoutError, withTimeout } from './network';
 import {
   cacheCheckpoints,
   cacheGame,
@@ -38,21 +33,12 @@ import {
   getCachedGame,
   removeCachedGame,
 } from './offlineStorage';
+import { getRemoteSessionId, savePlayerSession, startPlayerSession } from './playerSessions';
 import { supabase } from './supabase';
 
 // ============================================================================
 // HELPERS
 // ============================================================================
-
-// Identita z lokálně uložené session – bez síťového požadavku, funguje i offline.
-// getUser() při výpadku sítě vrací user: null, takže přihlášený hráč by se tvářil jako anonym.
-// Oprávnění stejně ověřuje server (RLS) podle JWT.
-async function getCurrentUserId(): Promise<string | null> {
-  const {
-    data: { session },
-  } = await supabase.auth.getSession();
-  return session?.user.id ?? null;
-}
 
 // Veřejné údaje o tvůrci – e-mail se do seznamů her ani do offline cache nenačítá
 const CREATOR_SELECT = 'creator:profiles!creator_id(id, username, avatar_url)';
@@ -60,21 +46,38 @@ const CREATOR_SELECT = 'creator:profiles!creator_id(id, username, avatar_url)';
 // Seznam her potřebuje z checkpointů jen polohu a pořadí (pin na mapě, vzdálenost)
 const CHECKPOINT_SUMMARY_SELECT = 'checkpoints(id, order_index, latitude, longitude)';
 
-// Síťová chyba = fetch vůbec neproběhl. PostgREST chyby (např. PGRST116 – řádek neexistuje
-// nebo k němu uživatel nemá přístup) mají code, síťové chyby z postgrest-js prázdný code.
-function isNetworkError(err: unknown): boolean {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return true;
-  if (err instanceof TypeError) return true;
-  const code = (err as { code?: unknown } | null)?.code;
-  return err != null && !code;
-}
-
-function errorCode(err: unknown): string | undefined {
-  return (err as { code?: string } | null)?.code;
-}
-
 function warnCacheError(err: unknown) {
   console.warn('Zápis do offline cache selhal:', err);
+}
+
+// Po této době se místo čekání na slabý signál použije offline kopie (ms)
+const CACHE_FALLBACK_TIMEOUT = 8_000;
+
+// Načte data ze serveru; při výpadku nebo příliš pomalé síti vrátí offline kopii.
+// Když kopie není, na server se dál čeká.
+async function loadWithCache<T>(
+  load: () => Promise<T>,
+  readCache: () => Promise<T | null>
+): Promise<T> {
+  if (isOffline()) {
+    const cached = await readCache();
+    if (cached) return cached;
+  }
+  const request = load();
+  try {
+    return await withTimeout(request, CACHE_FALLBACK_TIMEOUT);
+  } catch (err) {
+    if (isNetworkError(err)) {
+      const cached = await readCache();
+      if (cached) {
+        console.warn('Server není dostupný – používám data z offline cache');
+        request.catch(() => undefined); // výsledek opožděného požadavku už nikdo nečeká
+        return cached;
+      }
+      if (err instanceof TimeoutError) return request;
+    }
+    throw err;
+  }
 }
 
 interface FetchOptions {
@@ -87,19 +90,33 @@ interface FetchOptions {
 // PROFILES
 // ============================================================================
 
+// E-mail se z profiles nečte (v DB na něj není právo), vlastní e-mail má uživatel v auth
+const PROFILE_SELECT = 'id, username, avatar_url, created_at, updated_at';
+
+export async function getProfile(userId: string): Promise<Profile> {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select(PROFILE_SELECT)
+    .eq('id', userId)
+    .single();
+
+  if (error) throw error;
+  return data;
+}
+
 export async function updateProfile(
   userId: string,
-  updates: Partial<Omit<Profile, 'id' | 'created_at' | 'updated_at'>>
+  updates: Partial<Pick<Profile, 'username' | 'avatar_url'>>
 ) {
   const { data, error } = await supabase
     .from('profiles')
     .update(updates)
     .eq('id', userId)
-    .select()
+    .select(PROFILE_SELECT)
     .single();
 
   if (error) throw error;
-  return data as Profile;
+  return data;
 }
 
 // ============================================================================
@@ -135,49 +152,36 @@ export async function getMyDraftGamesWithCheckpoints(): Promise<GameWithCheckpoi
   return data.map((row) => ({ ...toGame(row), checkpoints: row.checkpoints }));
 }
 
+async function fetchGame(gameId: string): Promise<GameDetail> {
+  const { data, error } = await supabase
+    .from('games')
+    .select(`*, ${CREATOR_SELECT}, checkpoints(*)`)
+    .eq('id', gameId)
+    .order('order_index', { referencedTable: 'checkpoints', ascending: true })
+    .single();
+
+  if (error) {
+    // Hra neexistuje nebo k ní uživatel už nemá přístup – zastaralou kopii smazat
+    if (errorCode(error) === 'PGRST116') removeCachedGame(gameId).catch(warnCacheError);
+    throw error;
+  }
+
+  const game = { ...toGameWithCreator(data), checkpoints: data.checkpoints.map(toCheckpoint) };
+  // Zápis do cache je best-effort – selhání úložiště nesmí shodit úspěšný online fetch
+  cacheGame(game).catch(warnCacheError);
+  cacheCheckpoints(gameId, game.checkpoints).catch(warnCacheError);
+  return game;
+}
+
 export async function getGameById(
   gameId: string,
   { offlineFallback = true }: FetchOptions = {}
 ): Promise<GameDetail> {
-  let game: GameDetail | null = null;
-  let error: unknown = null;
-  try {
-    const result = await supabase
-      .from('games')
-      .select(`*, ${CREATOR_SELECT}, checkpoints(*)`)
-      .eq('id', gameId)
-      .order('order_index', { referencedTable: 'checkpoints', ascending: true })
-      .single();
-    error = result.error;
-    if (result.data) {
-      game = {
-        ...toGameWithCreator(result.data),
-        checkpoints: result.data.checkpoints.map(toCheckpoint),
-      };
-    }
-  } catch (err) {
-    error = err;
-  }
-
-  if (game) {
-    // Zápis do cache je best-effort – selhání úložiště nesmí shodit úspěšný online fetch
-    cacheGame(game).catch(warnCacheError);
-    cacheCheckpoints(gameId, game.checkpoints).catch(warnCacheError);
-    return game;
-  }
-
-  if (offlineFallback && isNetworkError(error)) {
-    const cachedGame = await getCachedGame(gameId);
-    if (cachedGame) {
-      console.warn('Offline – používám hru z cache');
-      return cachedGame;
-    }
-  } else if (errorCode(error) === 'PGRST116') {
-    // Hra neexistuje nebo k ní uživatel už nemá přístup – zastaralou kopii smazat
-    removeCachedGame(gameId).catch(warnCacheError);
-  }
-
-  throw error;
+  if (!offlineFallback) return fetchGame(gameId);
+  return loadWithCache(
+    () => fetchGame(gameId),
+    () => getCachedGame(gameId)
+  );
 }
 
 export async function createGame(input: CreateGameInput) {
@@ -236,38 +240,31 @@ export async function deleteGame(gameId: string) {
 // ============================================================================
 
 // Checkpointy pro hráče – bez řešení úkolů, jen hashe (viz utils/answerCheck.ts)
+async function fetchCheckpoints(gameId: string): Promise<Checkpoint[]> {
+  const { data, error } = await supabase
+    .from('checkpoints')
+    .select('*')
+    .eq('game_id', gameId)
+    .order('order_index', { ascending: true });
+
+  if (error) throw error;
+  const checkpoints = data.map(toCheckpoint);
+  cacheCheckpoints(gameId, checkpoints).catch(warnCacheError);
+  return checkpoints;
+}
+
 export async function getCheckpointsByGameId(
   gameId: string,
   { offlineFallback = true }: FetchOptions = {}
 ): Promise<Checkpoint[]> {
-  let checkpoints: Checkpoint[] | null = null;
-  let error: unknown = null;
-  try {
-    const result = await supabase
-      .from('checkpoints')
-      .select('*')
-      .eq('game_id', gameId)
-      .order('order_index', { ascending: true });
-    error = result.error;
-    if (result.data) checkpoints = result.data.map(toCheckpoint);
-  } catch (err) {
-    error = err;
-  }
-
-  if (checkpoints) {
-    cacheCheckpoints(gameId, checkpoints).catch(warnCacheError);
-    return checkpoints;
-  }
-
-  if (offlineFallback && isNetworkError(error)) {
-    const cachedCheckpoints = await getCachedCheckpoints(gameId);
-    if (cachedCheckpoints.length > 0) {
-      console.warn('Offline – používám checkpointy z cache');
-      return cachedCheckpoints;
+  if (!offlineFallback) return fetchCheckpoints(gameId);
+  return loadWithCache(
+    () => fetchCheckpoints(gameId),
+    async () => {
+      const cached = await getCachedCheckpoints(gameId);
+      return cached.length > 0 ? cached : null;
     }
-  }
-
-  throw error;
+  );
 }
 
 // Checkpointy včetně řešení úkolů – pro editor. RLS vrátí secret jen tvůrci hry,
@@ -305,64 +302,14 @@ export async function saveGameCheckpoints(
 // GAME SESSIONS
 // ============================================================================
 
-async function getActiveSession(gameId: string): Promise<GameSession | null> {
-  const userId = await getCurrentUserId();
-
-  // Anonymní uživatel - použít localStorage (dokončená session se jako aktivní nevrací)
-  if (!userId) {
-    const session = getAnonymousSession(gameId);
-    return session?.status === 'active' ? session : null;
-  }
-
-  // Přihlášený uživatel - použít Supabase
-  const { data, error } = await supabase
-    .from('game_sessions')
-    .select('*')
-    .eq('user_id', userId)
-    .eq('game_id', gameId)
-    .eq('status', 'active')
-    .maybeSingle();
-
-  if (error) throw error;
-  return data ? toGameSession(data) : null;
-}
-
 // Vrátí rozehranou session, nebo založí novou
 export async function startGameSession(gameId: string): Promise<GameSession> {
   const userId = await getCurrentUserId();
+  if (userId) return startPlayerSession(userId, gameId);
 
-  const existingSession = await getActiveSession(gameId);
-  if (existingSession) {
-    return existingSession;
-  }
-
-  // Anonymní uživatel - vytvořit localStorage session
-  if (!userId) {
-    return createAnonymousSession(gameId);
-  }
-
-  // Přihlášený uživatel - vytvořit v Supabase
-  const { data, error } = await supabase
-    .from('game_sessions')
-    .insert({
-      user_id: userId,
-      game_id: gameId,
-      current_checkpoint_index: 0,
-      status: 'active',
-      metadata: EMPTY_SESSION_METADATA as unknown as Json,
-    })
-    .select()
-    .single();
-
-  if (error) {
-    // Souběžný start (dvě záložky, StrictMode) – aktivní session mezitím vznikla jinde
-    if (error.code === '23505') {
-      const concurrentSession = await getActiveSession(gameId);
-      if (concurrentSession) return concurrentSession;
-    }
-    throw error;
-  }
-  return toGameSession(data);
+  // Anonymní uživatel - localStorage (dokončená session se jako aktivní nevrací)
+  const session = getAnonymousSession(gameId);
+  return session?.status === 'active' ? session : createAnonymousSession(gameId);
 }
 
 export async function updateSessionProgress(
@@ -386,19 +333,11 @@ export async function updateSessionProgress(
     return session;
   }
 
-  // Přihlášený uživatel - aktualizovat Supabase
-  const { data, error } = await supabase
-    .from('game_sessions')
-    .update({
-      current_checkpoint_index: checkpointIndex,
-      ...(metadata && { metadata: metadata as unknown as Json }),
-    })
-    .eq('id', sessionId)
-    .select()
-    .single();
-
-  if (error) throw error;
-  return toGameSession(data);
+  // Přihlášený uživatel - uložit do zařízení, do DB se odešle na pozadí
+  return savePlayerSession(sessionId, {
+    current_checkpoint_index: checkpointIndex,
+    ...(metadata && { metadata }),
+  });
 }
 
 export async function completeGameSession(sessionId: string, score: number): Promise<GameSession> {
@@ -417,20 +356,12 @@ export async function completeGameSession(sessionId: string, score: number): Pro
     return session;
   }
 
-  // Přihlášený uživatel - dokončit v Supabase
-  const { data, error } = await supabase
-    .from('game_sessions')
-    .update({
-      status: 'completed',
-      end_time: new Date().toISOString(),
-      score,
-    })
-    .eq('id', sessionId)
-    .select()
-    .single();
-
-  if (error) throw error;
-  return toGameSession(data);
+  // Přihlášený uživatel - uložit do zařízení, do DB se odešle na pozadí
+  return savePlayerSession(sessionId, {
+    status: 'completed',
+    end_time: new Date().toISOString(),
+    score,
+  });
 }
 
 // ============================================================================
@@ -471,12 +402,15 @@ export async function updatePlayerLocation(
 ): Promise<PlayerLocation | null> {
   // Anonymní session není v DB (sloupec session_id je UUID s FK) – nemá smysl posílat
   if (isAnonymousSessionId(sessionId)) return null;
+  // Hra začatá offline ještě v DB není
+  const remoteId = getRemoteSessionId(sessionId);
+  if (!remoteId) return null;
 
   const { data, error } = await supabase
     .from('player_locations')
     .upsert(
       {
-        session_id: sessionId,
+        session_id: remoteId,
         latitude,
         longitude,
         accuracy,
@@ -497,8 +431,10 @@ export async function updatePlayerLocation(
 // Smazat pozici hrace (pri ukonceni hry)
 export async function deletePlayerLocation(sessionId: string): Promise<void> {
   if (isAnonymousSessionId(sessionId)) return;
+  // Dokončená a odeslaná session už v zařízení není, její ID je pak shodné s ID v DB
+  const remoteId = getRemoteSessionId(sessionId) ?? sessionId;
 
-  const { error } = await supabase.from('player_locations').delete().eq('session_id', sessionId);
+  const { error } = await supabase.from('player_locations').delete().eq('session_id', remoteId);
 
   if (error) throw error;
 }

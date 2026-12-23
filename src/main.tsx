@@ -17,6 +17,7 @@ import '@fontsource/inter/latin-700.css';
 import '@fontsource/inter/latin-ext-700.css';
 import './index.css';
 import App from './App.tsx';
+import { installSessionSync } from './lib/playerSessions';
 
 // Po nasazení nové verze stará záložka nenajde lazy chunky (jiné hashe) – stránku jednou
 // obnovit, aby se načetla nová verze. Příznak v sessionStorage brání nekonečné smyčce.
@@ -38,6 +39,9 @@ window.addEventListener('load', () => {
     // sessionStorage nedostupné (soukromý režim) – nic nedělat
   }
 });
+
+// Postup hry odehraný bez signálu odeslat do DB, jakmile to půjde
+installSessionSync();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

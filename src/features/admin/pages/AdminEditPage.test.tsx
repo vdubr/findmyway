@@ -123,6 +123,34 @@ describe('AdminEditPage – uložení hry', () => {
     expect(screen.getByTestId('message')).toHaveTextContent('byla úspěšně vytvořena');
   });
 
+  it('nová hra: obrázek vybraný před uložením se nahraje až do založené hry', async () => {
+    mocked.createGame.mockResolvedValue({ ...savedGame } as never);
+    mocked.saveGameCheckpoints.mockResolvedValue([]);
+    mocked.uploadCheckpointImage.mockResolvedValue('https://example.com/obrazek.png');
+    renderEditor('/games/new/edit/base');
+
+    fireEvent.change(screen.getByLabelText(/Název hry/), { target: { value: 'Testovací hra' } });
+    fireEvent.click(screen.getByRole('button', { name: /Pokračovat na mapu/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'mapa' }));
+
+    const file = new File(['x'], 'obrazek.png', { type: 'image/png' });
+    await screen.findByText('Obrázek checkpointu');
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Uložit' }));
+    await waitFor(() => expect(useGameEditorStore.getState().selectedCheckpointId).toBeNull());
+    expect(mocked.uploadCheckpointImage).not.toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByRole('button', { name: /Uložit hru/ }));
+    await waitFor(() => expect(mocked.saveGameCheckpoints).toHaveBeenCalledTimes(1));
+    expect(mocked.uploadCheckpointImage).toHaveBeenCalledWith('game-1', expect.any(String), file);
+    expect(mocked.saveGameCheckpoints).toHaveBeenCalledWith('game-1', [
+      expect.objectContaining({
+        content: expect.objectContaining({ image_url: 'https://example.com/obrazek.png' }),
+      }),
+    ]);
+  });
+
   it('nová hra: chyba při ukládání checkpointů smaže prázdnou hru, ale editor o body nepřijde', async () => {
     mocked.createGame.mockResolvedValue({ ...savedGame } as never);
     mocked.saveGameCheckpoints.mockRejectedValue({ code: 'PGRST204', message: 'column x' });

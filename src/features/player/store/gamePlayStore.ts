@@ -9,6 +9,7 @@ import type {
   GPSPosition,
   SessionMetadata,
 } from '../../../types';
+import { MAX_ARRIVAL_ACCURACY } from '../../../utils/constants';
 import { calculateDistance } from '../../../utils/geo';
 
 interface GamePlayState {
@@ -29,6 +30,8 @@ interface GamePlayState {
 
   // Checkpoint reached state
   isInCheckpointRadius: boolean;
+  // Poloha vychází do radiusu, ale je příliš nepřesná na to, aby bod uznala
+  isArrivalUncertain: boolean;
   checkpointReached: boolean;
 
   // Completions
@@ -80,7 +83,10 @@ export const useGamePlayStore = create<GamePlayState>((set, get) => {
       const completedIds = metadata.checkpoints_completed ?? [];
       const nextMetadata: SessionMetadata = {
         ...metadata,
-        checkpoints_completed: skipped ? completedIds : [...completedIds, currentCheckpoint.id],
+        checkpoints_completed:
+          skipped || completedIds.includes(currentCheckpoint.id)
+            ? completedIds
+            : [...completedIds, currentCheckpoint.id],
       };
       const savedIndex = isLast ? currentCheckpointIndex : nextIndex;
       // Skóre = počet checkpointů splněných bez přeskočení
@@ -109,6 +115,7 @@ export const useGamePlayStore = create<GamePlayState>((set, get) => {
       showCheckpointContent: false,
       checkpointReached: false,
       isInCheckpointRadius: false,
+      isArrivalUncertain: false,
       distanceToCheckpoint: null,
     });
 
@@ -126,6 +133,7 @@ export const useGamePlayStore = create<GamePlayState>((set, get) => {
     currentCheckpoint: null,
     distanceToCheckpoint: null,
     isInCheckpointRadius: false,
+    isArrivalUncertain: false,
     checkpointReached: false,
     completions: [],
     showCheckpointContent: false,
@@ -144,6 +152,7 @@ export const useGamePlayStore = create<GamePlayState>((set, get) => {
         showCheckpointContent: false,
         showVictory: false,
         isInCheckpointRadius: false,
+        isArrivalUncertain: false,
         checkpointReached: false,
       });
     },
@@ -166,11 +175,15 @@ export const useGamePlayStore = create<GamePlayState>((set, get) => {
       // Check if in radius
       const radiusTolerance = game.settings?.radius_tolerance ?? 10;
       const totalRadius = currentCheckpoint.radius + radiusTolerance;
-      const inRadius = distance <= totalRadius;
+      const isWithin = distance <= totalRadius;
+      // Hrubá poloha (Wi-Fi, vysílače, stará z cache) by bod splnila i stovky metrů od něj
+      const isTrusted =
+        !position.approximate && position.accuracy <= Math.max(MAX_ARRIVAL_ACCURACY, totalRadius);
+      const inRadius = isWithin && isTrusted;
 
       const wasInRadius = get().isInCheckpointRadius;
 
-      set({ isInCheckpointRadius: inRadius });
+      set({ isInCheckpointRadius: inRadius, isArrivalUncertain: isWithin && !isTrusted });
 
       // Auto-show checkpoint content when entering radius for the first time
       if (inRadius && !wasInRadius && !get().checkpointReached) {
@@ -206,6 +219,7 @@ export const useGamePlayStore = create<GamePlayState>((set, get) => {
         currentCheckpoint: null,
         distanceToCheckpoint: null,
         isInCheckpointRadius: false,
+        isArrivalUncertain: false,
         checkpointReached: false,
         completions: [],
         showCheckpointContent: false,

@@ -32,7 +32,7 @@ splnění – skóre a `checkpoints_completed` se musí dál odvíjet jen ze ses
 
 ## Falešné checkpointy (`is_fake`) bez účinku ve hře
 
-**Problém:** Editor má přepínač „Falešný checkpoint“ a příznak se ukládá do DB, ale hráčská
+**Problém:** Příznak se ukládá do DB (přepínač je v editoru dočasně skrytý), ale hráčská
 logika ho nikde nečte – falešný bod je obyčejný bod v pořadí a počítá se do postupu i skóre.
 
 **Nejdřív rozhodnout význam**, např.:
@@ -47,8 +47,8 @@ logika ho nikde nečte – falešný bod je obyčejný bod v pořadí a počít�
 
 ## Časový limit hry se nevynucuje
 
-**Problém:** `settings.time_limit` (minuty) se nastavuje v editoru a ukazuje v úvodním dialogu
-hry, ale nic ho nehlídá – hra pokračuje i po jeho uplynutí.
+**Problém:** `settings.time_limit` (minuty) existuje v DB, ale nic ho nehlídá. Pole v editoru
+i údaj v úvodním dialogu hry jsou proto dočasně skryté, stejně jako `max_players`.
 
 **Návrh:** odpočet od `session.start_time` (přežije reload i uspání telefonu), zobrazit zbývající
 čas v `DistanceIndicator`, po vypršení ukončit hru dialogem a uložit session jako `abandoned`

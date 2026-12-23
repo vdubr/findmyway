@@ -8,7 +8,6 @@ import {
   Route as RouteIcon,
   SkipNext as SkipNextIcon,
   Star as StarIcon,
-  Timer as TimerIcon,
 } from '@mui/icons-material';
 import { Alert, Box, Button, Dialog, DialogContent, Fab, Stack, Typography } from '@mui/material';
 import type { ReactNode } from 'react';
@@ -114,6 +113,7 @@ export default function PlayerPage() {
     userPosition,
     distanceToCheckpoint,
     isInCheckpointRadius,
+    isArrivalUncertain,
     checkpointReached,
     showCheckpointContent,
     showVictory,
@@ -452,15 +452,6 @@ export default function PlayerPage() {
                 )}
               </Stack>
 
-              {game.settings.time_limit && (
-                <Stack direction="row" spacing={1} alignItems="center" sx={{ width: '100%' }}>
-                  <TimerIcon color="primary" />
-                  <Typography variant="body2" fontWeight={600}>
-                    Časový limit: {game.settings.time_limit} min
-                  </Typography>
-                </Stack>
-              )}
-
               {/* Informace o sdílení polohy */}
               {shareRequired &&
                 (isAnonymous ? (
@@ -535,7 +526,8 @@ export default function PlayerPage() {
           {/* Map - vyplní celou obrazovku */}
           <Box sx={{ flex: 1, px: 2, minHeight: 0, position: 'relative' }}>
             {/* Alerts overlay - absolutně pozicované nad mapou */}
-            {((gpsLoading && !position && !dismissedAlerts.has('gps-loading')) ||
+            {(isArrivalUncertain ||
+              (gpsLoading && !position && !dismissedAlerts.has('gps-loading')) ||
               (gpsError && !dismissedAlerts.has('gps-error')) ||
               (position && position.accuracy > 500 && !dismissedAlerts.has('low-accuracy')) ||
               (orientationError && !dismissedAlerts.has('orientation-error'))) && (
@@ -577,6 +569,22 @@ export default function PlayerPage() {
                   >
                     Přibližná poloha (~{Math.round(position.accuracy / 100) * 100} m). GPS není
                     dostupné — vzdálenosti a detekce checkpointů nemusí být přesné.
+                  </Alert>
+                )}
+
+                {/* Hráč je nejspíš na místě, ale poloha je příliš hrubá na uznání bodu */}
+                {isArrivalUncertain && position && (
+                  <Alert
+                    severity="info"
+                    icon={<LocationIcon />}
+                    sx={{
+                      mb: 1,
+                      boxShadow: '0 2px 8px rgba(0, 0, 0, 0.15)',
+                      borderRadius: 3,
+                    }}
+                  >
+                    Už jsi blízko! Zpřesňuju polohu (±{Math.round(position.accuracy)} m), zkus
+                    chvíli postát pod otevřeným nebem.
                   </Alert>
                 )}
 

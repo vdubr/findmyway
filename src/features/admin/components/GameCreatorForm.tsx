@@ -268,32 +268,6 @@ export default function GameCreatorForm({
               label="Vyžadovat sdílení polohy hráčů (admin vidí pozice v reálném čase)"
             />
 
-            {/* Max hráči */}
-            <TextField
-              label="Maximální počet hráčů (volitelné)"
-              type="number"
-              value={formData.settings?.max_players || ''}
-              onChange={(e) =>
-                handleSettingsChange('max_players', e.target.value ? Number(e.target.value) : null)
-              }
-              disabled={isLoading}
-              helperText="Nechat prázdné pro neomezený počet"
-              inputProps={{ min: 1 }}
-            />
-
-            {/* Časový limit */}
-            <TextField
-              label="Časový limit (minuty, volitelné)"
-              type="number"
-              value={formData.settings?.time_limit || ''}
-              onChange={(e) =>
-                handleSettingsChange('time_limit', e.target.value ? Number(e.target.value) : null)
-              }
-              disabled={isLoading}
-              helperText="Nechat prázdné pro neomezený čas"
-              inputProps={{ min: 5 }}
-            />
-
             {/* Action buttons */}
             <Stack direction="row" spacing={2} justifyContent="space-between">
               {onDelete ? (

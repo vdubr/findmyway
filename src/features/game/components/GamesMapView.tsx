@@ -223,7 +223,8 @@ export default function GamesMapView({
     // Zmena kurzoru nad markery
     initialMap.on('pointermove', (event) => {
       const hit = initialMap.hasFeatureAtPixel(event.pixel);
-      initialMap.getTargetElement().style.cursor = hit ? 'pointer' : '';
+      const target = initialMap.getTargetElement();
+      if (target) target.style.cursor = hit ? 'pointer' : '';
     });
 
     setMap(initialMap);

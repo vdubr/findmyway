@@ -7,7 +7,6 @@
 
 export interface Profile {
   id: string;
-  email: string;
   username: string | null;
   avatar_url: string | null;
   created_at: string;
@@ -166,6 +165,7 @@ export interface GPSPosition {
   longitude: number;
   accuracy: number;
   timestamp: number;
+  approximate?: boolean; // rychlý hrubý odhad před prvním GPS fixem
 }
 
 // ============================================================================
