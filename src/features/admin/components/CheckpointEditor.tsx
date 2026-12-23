@@ -37,6 +37,9 @@ interface CheckpointEditorProps {
   onClose: () => void;
 }
 
+// Typy, které přijme úložiště (viz migrace 010)
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
+
 export default function CheckpointEditor({ open, onClose }: CheckpointEditorProps) {
   const { tempCheckpoints, selectedCheckpointId, updateTempCheckpoint, currentGame } =
     useGameEditorStore();
@@ -157,8 +160,8 @@ export default function CheckpointEditor({ open, onClose }: CheckpointEditorProp
     if (!file) return;
 
     // Validace typu souboru
-    if (!file.type.startsWith('image/')) {
-      setImageError('Vyberte prosím obrázek (PNG, JPG, atd.)');
+    if (!IMAGE_TYPES.includes(file.type)) {
+      setImageError('Vyberte prosím obrázek JPG, PNG, WebP nebo GIF.');
       return;
     }
 
@@ -261,8 +264,9 @@ export default function CheckpointEditor({ open, onClose }: CheckpointEditorProp
 
           {/* Typ checkpointu */}
           <FormControl fullWidth>
-            <InputLabel>Typ checkpointu</InputLabel>
+            <InputLabel id="checkpoint-type-label">Typ checkpointu</InputLabel>
             <Select
+              labelId="checkpoint-type-label"
               value={formData.type || 'info'}
               onChange={(e) => handleChange('type', e.target.value as CheckpointType)}
               label="Typ checkpointu"
@@ -312,7 +316,12 @@ export default function CheckpointEditor({ open, onClose }: CheckpointEditorProp
               onChange={(e) => handleChange('puzzle_answer', e.target.value)}
               fullWidth
               required
-              helperText="Odpověď, kterou musí hráč zadat (bez ohledu na velikost písmen). Hráč dostane jen její otisk, ne text."
+              error={!formData.puzzle_answer?.trim()}
+              helperText={
+                formData.puzzle_answer?.trim()
+                  ? 'Odpověď, kterou musí hráč zadat (na velikosti písmen a háčcích nezáleží). Hráč dostane jen její otisk, ne text.'
+                  : 'Bez odpovědi nepůjde hru zveřejnit.'
+              }
             />
           )}
 
@@ -375,7 +384,7 @@ export default function CheckpointEditor({ open, onClose }: CheckpointEditorProp
                     <input
                       ref={fileInputRef}
                       type="file"
-                      accept="image/*"
+                      accept={IMAGE_TYPES.join(',')}
                       onChange={handleImageSelect}
                       style={{ display: 'none' }}
                     />
@@ -411,6 +420,9 @@ export default function CheckpointEditor({ open, onClose }: CheckpointEditorProp
                 }
                 label="Přidat tajné řešení (souřadnice dalšího bodu)"
               />
+              {!hasSecretSolution && (
+                <Alert severity="warning">Bez řešení nepůjde hru zveřejnit.</Alert>
+              )}
 
               {hasSecretSolution && (
                 <Card variant="outlined">

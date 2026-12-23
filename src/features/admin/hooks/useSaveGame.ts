@@ -12,6 +12,7 @@ import {
 } from '../../../lib/api';
 import { toUserMessage } from '../../../lib/errors';
 import {
+  describeUnplayable,
   type TempCheckpoint,
   toSaveCheckpointInput,
   useGameEditorStore,
@@ -76,6 +77,7 @@ export function useSaveGame(): UseSaveGameReturn {
       // Do přehledu na koncepty (nová hra je vždy draft). Store před navigací neresetovat:
       // prázdný store na /games/new/edit/checkpoints spustí v AdminEditPage návrat na prázdný
       // formulář nové hry, který by tuto navigaci přebil. Store vyčistí AdminEditPage při odchodu.
+      useGameEditorStore.getState().markSaved(); // odchod už se neptá na neuložené změny
       navigate(SAVED_DRAFTS_URL, {
         state: { successMessage: `Hra "${createdGame.title}" byla úspěšně vytvořena!` },
       });
@@ -93,6 +95,13 @@ export function useSaveGame(): UseSaveGameReturn {
     // Formulář základního info se synchronizuje průběžně, validace ale běží jen při jeho odeslání
     if (currentGame.title.trim().length < 3) {
       setErrorMessage('Název hry musí mít alespoň 3 znaky (záložka Základní info).');
+      return;
+    }
+
+    // Koncept se smí uložit rozdělaný, hra dostupná hráčům ne
+    const problem = describeUnplayable(tempCheckpoints);
+    if (currentGame.status === 'published' && problem) {
+      setErrorMessage(problem);
       return;
     }
 
@@ -115,6 +124,7 @@ export function useSaveGame(): UseSaveGameReturn {
 
       // Do přehledu – koncept rovnou ve filtru konceptů, publikovaná hra mezi ostatními.
       // Store vyčistí AdminEditPage při odchodu z editoru.
+      useGameEditorStore.getState().markSaved();
       navigate(currentGame.status === 'draft' ? SAVED_DRAFTS_URL : '/games', {
         state: { successMessage: `Hra "${currentGame.title}" byla úspěšně aktualizována!` },
       });

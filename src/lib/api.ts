@@ -16,24 +16,28 @@ import type {
   UpdateGameInput,
 } from '../types';
 import {
+  clearAnonymousSession,
   createAnonymousSession,
   extractGameIdFromAnonymousSessionId,
   getAnonymousSession,
   isAnonymousSessionId,
   updateAnonymousSession,
 } from './anonymousSessions';
-import { getCurrentUserId } from './currentUser';
+import { getCurrentUserId, hasLiveSession } from './currentUser';
 import type { Json } from './database.types';
 import { toCheckpoint, toCheckpointWithSecret, toGame, toGameWithCreator } from './mappers';
 import { errorCode, isNetworkError, isOffline, TimeoutError, withTimeout } from './network';
 import {
   cacheCheckpoints,
   cacheGame,
+  cacheGameList,
   getCachedCheckpoints,
   getCachedGame,
+  getCachedGameList,
   removeCachedGame,
 } from './offlineStorage';
 import { getRemoteSessionId, savePlayerSession, startPlayerSession } from './playerSessions';
+import { hasProgress } from './progress';
 import { supabase } from './supabase';
 
 // ============================================================================
@@ -123,8 +127,10 @@ export async function updateProfile(
 // GAMES
 // ============================================================================
 
+const PUBLIC_LIST = 'public'; // klíč offline kopie seznamu
+
 // Veřejné publikované hry s polohou checkpointů (seznam her, mapa)
-export async function getPublicGamesWithCheckpoints(): Promise<GameWithCheckpointSummary[]> {
+async function fetchPublicGames(): Promise<GameWithCheckpointSummary[]> {
   const { data, error } = await supabase
     .from('games')
     .select(`*, ${CHECKPOINT_SUMMARY_SELECT}`)
@@ -133,13 +139,28 @@ export async function getPublicGamesWithCheckpoints(): Promise<GameWithCheckpoin
     .order('created_at', { ascending: false });
 
   if (error) throw error;
-  return data.map((row) => ({ ...toGame(row), checkpoints: row.checkpoints }));
+  const games = data.map((row) => ({ ...toGame(row), checkpoints: row.checkpoints }));
+  cacheGameList(PUBLIC_LIST, games).catch(warnCacheError);
+  return games;
+}
+
+export function getPublicGamesWithCheckpoints(): Promise<GameWithCheckpointSummary[]> {
+  return loadWithCache(fetchPublicGames, () => getCachedGameList(PUBLIC_LIST));
 }
 
 // Draft hry přihlášeného uživatele s polohou checkpointů (pro seznam her)
 export async function getMyDraftGamesWithCheckpoints(): Promise<GameWithCheckpointSummary[]> {
   const userId = await getCurrentUserId();
   if (!userId) return [];
+  return loadWithCache(
+    () => fetchDraftGames(userId),
+    () => getCachedGameList(`drafts_${userId}`)
+  );
+}
+
+async function fetchDraftGames(userId: string): Promise<GameWithCheckpointSummary[]> {
+  // Bez platného tokenu by RLS vrátila prázdný seznam a ten by přepsal offline kopii
+  if (!(await hasLiveSession(userId))) throw new TimeoutError();
 
   const { data, error } = await supabase
     .from('games')
@@ -149,7 +170,9 @@ export async function getMyDraftGamesWithCheckpoints(): Promise<GameWithCheckpoi
     .order('created_at', { ascending: false });
 
   if (error) throw error;
-  return data.map((row) => ({ ...toGame(row), checkpoints: row.checkpoints }));
+  const games = data.map((row) => ({ ...toGame(row), checkpoints: row.checkpoints }));
+  cacheGameList(`drafts_${userId}`, games).catch(warnCacheError);
+  return games;
 }
 
 async function fetchGame(gameId: string): Promise<GameDetail> {
@@ -305,11 +328,32 @@ export async function saveGameCheckpoints(
 // Vrátí rozehranou session, nebo založí novou
 export async function startGameSession(gameId: string): Promise<GameSession> {
   const userId = await getCurrentUserId();
-  if (userId) return startPlayerSession(userId, gameId);
+  const saved = getAnonymousSession(gameId);
+  const anonymous = saved?.status === 'active' ? saved : null; // dokončená se nevrací
+  if (!userId) return anonymous ?? createAnonymousSession(gameId);
 
-  // Anonymní uživatel - localStorage (dokončená session se jako aktivní nevrací)
-  const session = getAnonymousSession(gameId);
-  return session?.status === 'active' ? session : createAnonymousSession(gameId);
+  // Hráč se přihlásil až během hry – dosavadní postup přejde pod jeho účet
+  const carried = anonymous && hasProgress(anonymous) ? anonymous : null;
+  let session = await startPlayerSession(userId, gameId, carried);
+  if (carried) {
+    // Pod účtem už tu hru rozehranou měl: platí ten postup, který je dál
+    if (carried.current_checkpoint_index > session.current_checkpoint_index) {
+      session = savePlayerSession(session.id, {
+        current_checkpoint_index: carried.current_checkpoint_index,
+        metadata: carried.metadata,
+      });
+    }
+    clearAnonymousSession(gameId);
+  }
+  return session;
+}
+
+// Zahodí rozehranou hru a založí novou od prvního bodu
+export async function restartGameSession(session: GameSession): Promise<GameSession> {
+  if (isAnonymousSessionId(session.id)) return createAnonymousSession(session.game_id);
+
+  savePlayerSession(session.id, { status: 'abandoned', end_time: new Date().toISOString() });
+  return startPlayerSession(session.user_id, session.game_id);
 }
 
 export async function updateSessionProgress(

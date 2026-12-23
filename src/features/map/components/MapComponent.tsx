@@ -206,11 +206,8 @@ const MapComponent = forwardRef<MapZoomRef, MapComponentProps>(function MapCompo
     // Add new handler if onMapClick is provided
     if (onMapClick) {
       const handler: MapEventHandler = (event) => {
-        const coords = toLonLat(event.coordinate);
-        onMapClick({
-          longitude: coords[0],
-          latitude: coords[1],
-        });
+        const [longitude = 0, latitude = 0] = toLonLat(event.coordinate);
+        onMapClick({ latitude, longitude });
       };
 
       map.on('click' as const, handler);
@@ -234,8 +231,10 @@ const MapComponent = forwardRef<MapZoomRef, MapComponentProps>(function MapCompo
     // Vycentrovat mapu pouze pokud se centrum VÝZNAMNĚ změnilo
     // (více než ~100 metrů = pravděpodobně nový checkpoint)
     if (currentCenter) {
-      const dx = Math.abs(currentCenter[0] - newCenter[0]);
-      const dy = Math.abs(currentCenter[1] - newCenter[1]);
+      const [currentX = 0, currentY = 0] = currentCenter;
+      const [newX = 0, newY = 0] = newCenter;
+      const dx = Math.abs(currentX - newX);
+      const dy = Math.abs(currentY - newY);
       // Skip small changes (< 100m) - uživatel si nazoomoval jinam a nechceme mu to zrušit
       if (dx < MAP_SIGNIFICANT_MOVE_THRESHOLD && dy < MAP_SIGNIFICANT_MOVE_THRESHOLD) return;
     }

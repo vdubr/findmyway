@@ -89,7 +89,11 @@ export default function HomePage() {
       setError(null);
       const [publicData, draftData] = await Promise.all([
         getPublicGamesWithCheckpoints(),
-        getMyDraftGamesWithCheckpoints(),
+        // Nedostupné koncepty nesmí schovat veřejné hry
+        getMyDraftGamesWithCheckpoints().catch((err) => {
+          console.warn('Koncepty se nepodařilo načíst:', err);
+          return [];
+        }),
       ]);
       setGames(publicData);
       setDraftGames(draftData);

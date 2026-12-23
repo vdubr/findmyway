@@ -147,7 +147,6 @@ export default function CheckpointContentDialog({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [puzzleAnswer, setPuzzleAnswer] = useState('');
-  const [missingConfigError, setMissingConfigError] = useState(false);
 
   // Reset stavu při změně checkpointu nebo otevření
   const checkpointId = checkpoint.id;
@@ -157,9 +156,15 @@ export default function CheckpointContentDialog({
       setPhase(initialPhase);
       setValidationResult(null);
       setPuzzleAnswer('');
-      setMissingConfigError(false);
     }
   }, [open, checkpointId]);
+
+  // Úkol bez uloženého řešení nejde splnit – hráče nesmí zastavit, pustí se dál
+  const isUnsolvable =
+    (checkpoint.type === 'puzzle' && !checkpoint.answer_hash) ||
+    (checkpoint.type === 'input' &&
+      (!checkpoint.solution_lat_hash || !checkpoint.solution_lng_hash));
+  const needsAnswer = checkpoint.type !== 'info' && !isUnsolvable;
 
   const handleVideoEnd = () => {
     setPhase('content');
@@ -167,14 +172,14 @@ export default function CheckpointContentDialog({
 
   // Odpovědi se ověřují proti SHA-256 hashům – řešení v plaintextu klient nemá
   const handlePuzzleSubmit = async () => {
-    if (!checkpoint.answer_hash) {
-      setMissingConfigError(true);
-      return;
-    }
-    setMissingConfigError(false);
+    if (!checkpoint.answer_hash) return;
     setIsSubmitting(true);
 
-    const isCorrect = await verifyPuzzleAnswer(puzzleAnswer, checkpoint.answer_hash);
+    const isCorrect = await verifyPuzzleAnswer(
+      puzzleAnswer,
+      checkpoint.answer_hash,
+      checkpoint.answer_hash_loose
+    );
 
     setValidationResult({
       isValid: isCorrect,
@@ -189,11 +194,7 @@ export default function CheckpointContentDialog({
   };
 
   const handleCoordinateSubmit = async () => {
-    if (!checkpoint.solution_lat_hash || !checkpoint.solution_lng_hash) {
-      setMissingConfigError(true);
-      return;
-    }
-    setMissingConfigError(false);
+    if (!checkpoint.solution_lat_hash || !checkpoint.solution_lng_hash) return;
     setIsSubmitting(true);
 
     const result = await verifyCoordinates(
@@ -315,7 +316,7 @@ export default function CheckpointContentDialog({
               )}
 
               {/* Puzzle typ */}
-              {checkpoint.type === 'puzzle' && (
+              {checkpoint.type === 'puzzle' && needsAnswer && (
                 <>
                   <Card variant="outlined">
                     <CardContent>
@@ -341,7 +342,7 @@ export default function CheckpointContentDialog({
               )}
 
               {/* Input typ (souřadnice) */}
-              {checkpoint.type === 'input' && (
+              {checkpoint.type === 'input' && needsAnswer && (
                 <>
                   <Card variant="outlined">
                     <CardContent>
@@ -366,9 +367,9 @@ export default function CheckpointContentDialog({
               )}
 
               {/* Chybí konfigurace */}
-              {missingConfigError && (
-                <Alert severity="error">
-                  Tenhle bod ještě není úplně hotový. Napiš o tom tvůrci hry.
+              {isUnsolvable && (
+                <Alert severity="warning">
+                  Tomuhle úkolu chybí řešení. Napiš o tom tvůrci hry – ty můžeš pokračovat dál.
                 </Alert>
               )}
 
@@ -386,17 +387,17 @@ export default function CheckpointContentDialog({
                 <Button
                   variant="contained"
                   onClick={
-                    checkpoint.type === 'input'
-                      ? handleCoordinateSubmit
-                      : checkpoint.type === 'puzzle'
-                        ? handlePuzzleSubmit
-                        : () => onComplete(checkpoint.id)
+                    !needsAnswer
+                      ? () => onComplete(checkpoint.id)
+                      : checkpoint.type === 'input'
+                        ? handleCoordinateSubmit
+                        : handlePuzzleSubmit
                   }
                   startIcon={<CheckIcon />}
                   fullWidth
                   disabled={isSubmitting || (validationResult?.isValid ?? false)}
                 >
-                  {checkpoint.type === 'info' ? 'Pokračovat' : 'Potvrdit'}
+                  {needsAnswer ? 'Potvrdit' : 'Pokračovat'}
                 </Button>
               </Stack>
             </Stack>

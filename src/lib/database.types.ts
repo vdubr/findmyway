@@ -97,6 +97,7 @@ export type Database = {
       checkpoints: {
         Row: {
           answer_hash: string | null;
+          answer_hash_loose: string | null;
           content: Json;
           created_at: string;
           game_id: string;
@@ -113,6 +114,7 @@ export type Database = {
         };
         Insert: {
           answer_hash?: string | null;
+          answer_hash_loose?: string | null;
           content?: Json;
           created_at?: string;
           game_id: string;
@@ -129,6 +131,7 @@ export type Database = {
         };
         Update: {
           answer_hash?: string | null;
+          answer_hash_loose?: string | null;
           content?: Json;
           created_at?: string;
           game_id?: string;
@@ -393,6 +396,7 @@ export type Database = {
         Args: { p_checkpoints: Json; p_game_id: string };
         Returns: {
           answer_hash: string | null;
+          answer_hash_loose: string | null;
           content: Json;
           created_at: string;
           game_id: string;

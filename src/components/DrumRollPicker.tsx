@@ -59,9 +59,8 @@ export default function DrumRollPicker({
     const index = Math.round(scrollTop / ITEM_HEIGHT);
     const clampedIndex = Math.max(0, Math.min(index, values.length - 1));
 
-    if (values[clampedIndex] !== value) {
-      onChange(values[clampedIndex]);
-    }
+    const next = values[clampedIndex];
+    if (next !== undefined && next !== value) onChange(next);
   };
 
   const handleMouseDown = (e: React.MouseEvent) => {
@@ -96,23 +95,27 @@ export default function DrumRollPicker({
       });
 
       setScrollOffset(targetScroll);
-      onChange(values[clampedIndex]);
+      const next = values[clampedIndex];
+      if (next !== undefined) onChange(next);
     }
   };
 
   // Touch events pro mobilní zařízení
   const handleTouchStart = (e: React.TouchEvent) => {
+    const touch = e.touches[0];
+    if (!touch) return;
     setIsDragging(true);
-    setStartY(e.touches[0].clientY);
+    setStartY(touch.clientY);
   };
 
   const handleTouchMove = (e: React.TouchEvent) => {
-    if (!isDragging || !containerRef.current) return;
+    const touch = e.touches[0];
+    if (!isDragging || !containerRef.current || !touch) return;
 
-    const deltaY = e.touches[0].clientY - startY;
+    const deltaY = touch.clientY - startY;
     const newScroll = scrollOffset - deltaY;
     containerRef.current.scrollTop = newScroll;
-    setStartY(e.touches[0].clientY);
+    setStartY(touch.clientY);
     setScrollOffset(newScroll);
   };
 

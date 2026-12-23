@@ -1,6 +1,6 @@
 // Offline storage pomocí IndexedDB pro ukládání her a checkpointů
 import localforage from 'localforage';
-import type { Checkpoint, GameDetail } from '../types';
+import type { Checkpoint, GameDetail, GameWithCheckpointSummary } from '../types';
 
 // Konfigurace IndexedDB stores
 const gamesStore = localforage.createInstance({
@@ -23,7 +23,26 @@ const sessionsStore = localforage.createInstance({
   description: 'Game sessions (legacy, jen úklid starých dat)',
 });
 
+// Seznamy her. Vlastní databáze: nový store v 'GeoQuest' by vyžadoval povýšení její verze,
+// které blokuje každá další otevřená záložka
+const listsStore = localforage.createInstance({
+  name: 'GeoQuestLists',
+  storeName: 'lists',
+  description: 'Cached game lists for offline browsing',
+});
+
 // === GAMES ===
+
+export async function cacheGameList(
+  key: string,
+  games: GameWithCheckpointSummary[]
+): Promise<void> {
+  await listsStore.setItem(key, games);
+}
+
+export async function getCachedGameList(key: string): Promise<GameWithCheckpointSummary[] | null> {
+  return listsStore.getItem<GameWithCheckpointSummary[]>(key);
+}
 
 export async function cacheGame(game: GameDetail): Promise<void> {
   await gamesStore.setItem(game.id, {
@@ -68,12 +87,11 @@ export async function getCachedCheckpoints(gameId: string): Promise<Checkpoint[]
   return [...(data?.checkpoints ?? [])].sort((a, b) => a.order_index - b.order_index);
 }
 
-// === SESSIONS ===
-
 // === UTILITY ===
 
 export async function clearAllOfflineData(): Promise<void> {
   await gamesStore.clear();
   await checkpointsStore.clear();
   await sessionsStore.clear();
+  await listsStore.clear();
 }

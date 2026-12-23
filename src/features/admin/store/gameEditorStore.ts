@@ -42,6 +42,11 @@ interface GameEditorState {
   // Selected checkpoint for editing
   selectedCheckpointId: string | null;
 
+  // Otisk naposledy uloženého stavu; null = nová, ještě neuložená hra
+  savedSnapshot: string | null;
+  hasUnsavedChanges: () => boolean;
+  markSaved: () => void;
+
   // Loading state pro loadGame
   isLoading: boolean;
   loadError: string | null;
@@ -113,6 +118,34 @@ export function toSaveCheckpointInput(cp: TempCheckpoint): SaveCheckpointInput {
   };
 }
 
+// Proč hru zatím nejde dát hráčům (hláška pro tvůrce), nebo null, když je hratelná
+export function describeUnplayable(checkpoints: TempCheckpoint[]): string | null {
+  if (checkpoints.length === 0) return 'Hra nemá žádné body, hráči by ji nemohli hrát.';
+  const numbers = checkpoints
+    .map(toSaveCheckpointInput)
+    .filter(
+      (cp) =>
+        (cp.type === 'puzzle' && !cp.puzzle_answer?.trim()) ||
+        (cp.type === 'input' && !cp.secret_solution)
+    )
+    .map((cp) => cp.order_index + 1);
+  if (numbers.length === 0) return null;
+  return `Úkolu chybí řešení, hráči by ho nemohli splnit (bod ${numbers.join(', ')}). Doplňte ho v editoru bodů.`;
+}
+
+// Otisk všeho, co se ukládá – podle něj se pozná rozdělaná práce
+function snapshot(game: Game, checkpoints: TempCheckpoint[]): string {
+  return JSON.stringify([
+    game.title,
+    game.description || null,
+    game.is_public,
+    game.difficulty,
+    game.tags,
+    toGameSettings(game.settings),
+    checkpoints.map((cp) => [toSaveCheckpointInput(cp), !!cp.pendingImage]),
+  ]);
+}
+
 // Pořadové číslo posledního načítání hry (viz loadGame)
 let loadRequestId = 0;
 
@@ -120,8 +153,19 @@ export const useGameEditorStore = create<GameEditorState>((set, get) => ({
   currentGame: null,
   tempCheckpoints: [],
   selectedCheckpointId: null,
+  savedSnapshot: null,
   isLoading: false,
   loadError: null,
+
+  hasUnsavedChanges: () => {
+    const { currentGame, tempCheckpoints, savedSnapshot } = get();
+    return currentGame !== null && snapshot(currentGame, tempCheckpoints) !== savedSnapshot;
+  },
+
+  markSaved: () => {
+    const { currentGame, tempCheckpoints } = get();
+    if (currentGame) set({ savedSnapshot: snapshot(currentGame, tempCheckpoints) });
+  },
 
   setCurrentGame: (game) => set({ currentGame: game }),
 
@@ -166,6 +210,7 @@ export const useGameEditorStore = create<GameEditorState>((set, get) => ({
         selectedCheckpointId: null,
         isLoading: false,
       });
+      get().markSaved();
     } catch (err) {
       if (requestId !== loadRequestId) return;
       set({
@@ -194,7 +239,7 @@ export const useGameEditorStore = create<GameEditorState>((set, get) => ({
   addTempCheckpoint: (latitude, longitude) => {
     const tempCheckpoints = get().tempCheckpoints;
     const newCheckpoint: TempCheckpoint = {
-      tempId: `temp-${Date.now()}`,
+      tempId: `temp-${crypto.randomUUID()}`,
       order_index: tempCheckpoints.length,
       latitude,
       longitude,
@@ -238,6 +283,7 @@ export const useGameEditorStore = create<GameEditorState>((set, get) => ({
     set((state) => {
       const checkpoints = [...state.tempCheckpoints];
       const [moved] = checkpoints.splice(fromIndex, 1);
+      if (!moved) return state;
       checkpoints.splice(toIndex, 0, moved);
       return {
         tempCheckpoints: checkpoints.map((cp, index) => ({ ...cp, order_index: index })),
@@ -255,6 +301,7 @@ export const useGameEditorStore = create<GameEditorState>((set, get) => ({
       currentGame: null,
       tempCheckpoints: [],
       selectedCheckpointId: null,
+      savedSnapshot: null,
       isLoading: false,
       loadError: null,
     });

@@ -107,6 +107,7 @@ export function toCheckpoint(row: CheckpointRow): Checkpoint {
     content: toCheckpointContent(row.content),
     is_fake: row.is_fake ?? false,
     answer_hash: row.answer_hash,
+    answer_hash_loose: row.answer_hash_loose ?? null,
     solution_lat_hash: row.solution_lat_hash,
     solution_lng_hash: row.solution_lng_hash,
     created_at: row.created_at,
@@ -157,6 +158,11 @@ function toSessionMetadata(value: Json | null): SessionMetadata {
     checkpoints_completed: Array.isArray(raw.checkpoints_completed)
       ? raw.checkpoints_completed.filter((id): id is string => typeof id === 'string')
       : [],
+    checkpoints_skipped: Array.isArray(raw.checkpoints_skipped)
+      ? raw.checkpoints_skipped.filter((id): id is string => typeof id === 'string')
+      : [],
+    reached_checkpoint_id:
+      typeof raw.reached_checkpoint_id === 'string' ? raw.reached_checkpoint_id : null,
   };
 }
 

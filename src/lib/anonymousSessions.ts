@@ -3,6 +3,38 @@ import type { GameSession } from '../types';
 
 const ANONYMOUS_ID_PREFIX = 'anonymous_';
 
+// Záloha pro plné nebo zakázané úložiště – hra běží dál, jen nepřežije zavření stránky
+const memory = new Map<string, string>();
+
+function readItem(key: string): string | null {
+  const inMemory = memory.get(key);
+  if (inMemory !== undefined) return inMemory;
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writeItem(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value);
+    memory.delete(key);
+  } catch (err) {
+    console.warn('Postup nejde uložit do zařízení, držím ho jen v paměti:', err);
+    memory.set(key, value);
+  }
+}
+
+function removeItem(key: string): void {
+  memory.delete(key);
+  try {
+    localStorage.removeItem(key);
+  } catch (err) {
+    console.warn('Nepodařilo se smazat uloženou hru:', err);
+  }
+}
+
 function getAnonymousSessionKey(gameId: string): string {
   return `geoquest_anonymous_session_${gameId}`;
 }
@@ -33,7 +65,7 @@ export function extractGameIdFromAnonymousSessionId(sessionId: string): string |
 
 export function getAnonymousSession(gameId: string): GameSession | null {
   const sessionKey = getAnonymousSessionKey(gameId);
-  const savedSession = localStorage.getItem(sessionKey);
+  const savedSession = readItem(sessionKey);
   if (!savedSession) return null;
 
   try {
@@ -43,13 +75,13 @@ export function getAnonymousSession(gameId: string): GameSession | null {
     const expectedId = buildAnonymousSessionId(gameId);
     if (session.id !== expectedId) {
       session.id = expectedId;
-      localStorage.setItem(sessionKey, JSON.stringify(session));
+      writeItem(sessionKey, JSON.stringify(session));
     }
     return session;
   } catch (err) {
     // Nevalidní JSON v localStorage - vyčistit a vrátit null
     console.warn('Neplatná anonymní session v localStorage, mažu:', err);
-    localStorage.removeItem(sessionKey);
+    removeItem(sessionKey);
     return null;
   }
 }
@@ -74,7 +106,7 @@ export function createAnonymousSession(gameId: string): GameSession {
   };
 
   const sessionKey = getAnonymousSessionKey(gameId);
-  localStorage.setItem(sessionKey, JSON.stringify(anonymousSession));
+  writeItem(sessionKey, JSON.stringify(anonymousSession));
   return anonymousSession;
 }
 
@@ -84,10 +116,10 @@ export function updateAnonymousSession(session: GameSession): void {
   }
   const sessionKey = getAnonymousSessionKey(session.game_id);
   session.updated_at = new Date().toISOString();
-  localStorage.setItem(sessionKey, JSON.stringify(session));
+  writeItem(sessionKey, JSON.stringify(session));
 }
 
 export function clearAnonymousSession(gameId: string): void {
   const sessionKey = getAnonymousSessionKey(gameId);
-  localStorage.removeItem(sessionKey);
+  removeItem(sessionKey);
 }

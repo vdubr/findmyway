@@ -110,17 +110,15 @@ export default function MiniMapPicker({
     translate.on('translateend', (evt) => {
       isDraggingRef.current = false;
       const geometry = evt.features.item(0).getGeometry() as Point;
-      const coords = toLonLat(geometry.getCoordinates());
-      onChangeRef.current(coords[1], coords[0]);
+      const [lng = 0, lat = 0] = toLonLat(geometry.getCoordinates());
+      onChangeRef.current(lat, lng);
     });
 
     map.addInteraction(translate);
 
     // Klik na mapu presune marker
     map.on('click', (evt) => {
-      const coords = toLonLat(evt.coordinate);
-      const newLat = coords[1];
-      const newLng = coords[0];
+      const [newLng = 0, newLat = 0] = toLonLat(evt.coordinate);
 
       markerFeature.setGeometry(new Point(evt.coordinate));
       onChangeRef.current(newLat, newLng);
@@ -138,19 +136,16 @@ export default function MiniMapPicker({
   useEffect(() => {
     if (!markerFeatureRef.current || isDraggingRef.current) return;
 
-    const newCoords = fromLonLat([longitude, latitude]);
+    const [newX = 0, newY = 0] = fromLonLat([longitude, latitude]);
     const currentGeom = markerFeatureRef.current.getGeometry() as Point;
-    const currentCoords = currentGeom.getCoordinates();
+    const [currentX = 0, currentY = 0] = currentGeom.getCoordinates();
 
     // Aktualizovat jen pokud se pozice skutecne zmenila (aby nedoslo ke smycce)
-    if (
-      Math.abs(currentCoords[0] - newCoords[0]) > 0.01 ||
-      Math.abs(currentCoords[1] - newCoords[1]) > 0.01
-    ) {
-      markerFeatureRef.current.setGeometry(new Point(newCoords));
+    if (Math.abs(currentX - newX) > 0.01 || Math.abs(currentY - newY) > 0.01) {
+      markerFeatureRef.current.setGeometry(new Point([newX, newY]));
       // Centrovat mapu na novou pozici
       mapRef.current?.getView().animate({
-        center: newCoords,
+        center: [newX, newY],
         duration: 300,
       });
     }

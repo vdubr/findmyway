@@ -2,11 +2,9 @@
 
 ## Perzistence rozehrané hry (uspání telefonu, zavření záložky)
 
-**Problém:** Hráč rozehraje hru, telefon usne nebo iOS uvolní záložku z paměti. Po návratu
-se stránka načte znovu: ukáže se úvodní dialog „Začít hru“, znovu se žádá o GPS a kompas,
-sdílení polohy se rozjede od začátku. Postup (index checkpointu) se dnes už ukládá do
-session (DB pro přihlášené, localStorage pro anonymní), ale obnovení je vázané na
-stejné zařízení a stejný prohlížeč; při smazání dat nebo na jiném zařízení je hra pryč.
+**Stav:** Po návratu do hry se ukáže úvodní dialog „Pokračuješ bodem X z Y“ s možností začít
+znovu, rozdělaný úkol zůstane dostupný a přihlášený hráč pokračuje i na jiném zařízení. Anonymní
+postup je pořád vázaný na jeden prohlížeč a GPS s kompasem se povolují znovu.
 
 **Návrh:** rozehranou hru identifikovat v URL, např. `/games/:gameId/game/:sessionId/:checkpointIndex`.
 
@@ -58,20 +56,6 @@ aplikace zavřená (pravděpodobně ano – limit je od startu).
 **Soubory:** `src/features/player/store/gamePlayStore.ts`, `src/features/player/pages/PlayerPage.tsx`,
 `src/features/player/components/DistanceIndicator.tsx`, `src/lib/api.ts` (stav session).
 
-## DemoPlayer duplikuje herní logiku
-
-**Problém:** `src/features/admin/components/DemoPlayer.tsx` (~460 řádků) má vlastní kopii
-logiky z `PlayerPage` a `gamePlayStore` (postup, radius, dialogy, follow režim mapy). Kopie se
-už rozcházejí a každá oprava hry se musí dělat dvakrát.
-
-**Návrh:** vytáhnout herní logiku do sdíleného hooku (např. `useGamePlay`) nebo store s
-pluggable perzistencí – PlayerPage ukládá do session, demo nic neukládá a polohu simuluje
-tlačítkem „Objevit checkpoint“. UI (mapa, `DistanceIndicator`, `CheckpointContentDialog`,
-dialog výhry) sdílet jako komponenty.
-
-**Soubory:** `src/features/admin/components/DemoPlayer.tsx`, `src/features/player/pages/PlayerPage.tsx`,
-`src/features/player/store/gamePlayStore.ts`.
-
 ## Sledování hrajících hráčů správcem hry
 
 **Cíl:** správce (tvůrce hry) vidí, kdo jeho hru právě hraje – na mapě polohu hráčů, u každého
@@ -99,3 +83,18 @@ posledních 5 minut, po migraci 006 jen pro tvůrce hry), realtime odběr
 `src/features/admin/pages/AdminEditPage.tsx`, `src/features/game/pages/GameDetailPage.tsx`,
 `src/lib/api.ts` (`subscribeToPlayerLocations`), nová migrace (`game_id` v `player_locations`,
 politika SELECT `game_sessions` pro tvůrce už existuje).
+
+## Neveřejná hra jen přes odkaz
+
+**Stav:** hru s vypnutým přepínačem „Veřejná hra“ otevře jen její tvůrce, i když je publikovaná.
+Popisek v editoru to říká. Rozhodnout, zda má jít zahrát komukoli s odkazem (skrytá v seznamu);
+vyžaduje změnu pravidel SELECT u `games` a `checkpoints` a INSERT u `game_sessions`.
+
+## Nepoužívaná tabulka `checkpoint_completions`
+
+Je prázdná a aplikace do ní nic nezapisuje (postup je v `game_sessions.metadata`). Buď ji smazat,
+nebo využít pro statistiky bodů (viz Sledování hrajících hráčů).
+
+## MUI 9
+
+Aktualizace z Dependabota rozbíjí testy, vyžaduje ruční přechod.

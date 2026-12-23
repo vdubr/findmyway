@@ -74,7 +74,12 @@ function readAll(): StoredSession[] {
   return [...keys]
     .map((key) => read(key.slice(KEY_PREFIX.length)))
     .filter((record): record is StoredSession => record !== null)
-    .sort((a, b) => a.session.start_time.localeCompare(b.session.start_time));
+    .sort(
+      // Ukončené před rozehranými: v DB smí být aktivní jen jedna session na hru
+      (a, b) =>
+        Number(a.session.status === 'active') - Number(b.session.status === 'active') ||
+        a.session.start_time.localeCompare(b.session.start_time)
+    );
 }
 
 function findActive(userId: string, gameId: string): StoredSession | null {
@@ -86,18 +91,21 @@ function findActive(userId: string, gameId: string): StoredSession | null {
   );
 }
 
-function newSession(userId: string, gameId: string): GameSession {
+// Postup, se kterým hra začíná (hráč ji rozehrál ještě nepřihlášený)
+export type SessionSeed = Pick<GameSession, 'start_time' | 'current_checkpoint_index' | 'metadata'>;
+
+function newSession(userId: string, gameId: string, seed: SessionSeed | null): GameSession {
   const now = new Date().toISOString();
   return {
     id: crypto.randomUUID(),
     user_id: userId,
     game_id: gameId,
-    current_checkpoint_index: 0,
+    current_checkpoint_index: seed?.current_checkpoint_index ?? 0,
     status: 'active',
-    start_time: now,
+    start_time: seed?.start_time ?? now,
     end_time: null,
     score: null,
-    metadata: { ...EMPTY_SESSION_METADATA, checkpoints_completed: [] },
+    metadata: seed?.metadata ?? { ...EMPTY_SESSION_METADATA, checkpoints_completed: [] },
     created_at: now,
     updated_at: now,
   };
@@ -177,11 +185,13 @@ async function push(record: StoredSession): Promise<PushResult> {
     return { remoteId, created: true, minIndex };
   }
 
+  let duplicate: unknown;
   try {
     await insertRemote(session);
     return { remoteId, created: true, minIndex };
   } catch (err) {
     if (errorCode(err) !== '23505') throw err;
+    duplicate = err;
   }
 
   // Duplicita: buď dřívější insert prošel a ztratila se jen odpověď, …
@@ -190,7 +200,7 @@ async function push(record: StoredSession): Promise<PushResult> {
   // … nebo má hráč stejnou hru rozehranou jinde. V DB smí být jen jedna aktivní session,
   // proto se postup zapíše do ní; vyhrává ten, kdo došel dál.
   const other = await fetchActiveRemote(session.user_id, session.game_id);
-  if (!other) throw new TimeoutError(); // mezitím skončila – zkusit znovu
+  if (!other) throw duplicate; // mezitím skončila – zkusit znovu
   if (session.current_checkpoint_index >= other.current_checkpoint_index) {
     await updateRemote(other.id, session);
   }
@@ -235,9 +245,19 @@ async function flushRecord(sessionId: string): Promise<void> {
 let running: Promise<void> | null = null;
 
 async function flushAll(): Promise<void> {
+  // Hry, u kterých starší session neprošla: novější musí počkat, jinak by v DB narazila
+  // na pořád aktivní starou a sloučila se s ní
+  const blockedGames = new Set<string>();
   for (const { session, dirty } of readAll()) {
-    if (!dirty || !(await hasLiveSession(session.user_id))) continue;
-    await flushRecord(session.id);
+    if (!dirty || blockedGames.has(session.game_id)) continue;
+    if (!(await hasLiveSession(session.user_id))) continue;
+    try {
+      await flushRecord(session.id);
+    } catch (err) {
+      if (isNetworkError(err)) throw err; // bez sítě neprojdou ani ostatní
+      console.warn('Postup jedné hry se nepodařilo odeslat, pokračuji dalšími:', err);
+      blockedGames.add(session.game_id);
+    }
   }
 }
 
@@ -290,6 +310,12 @@ async function startOnline(
   if (local?.dirty) return local.session;
 
   if (remote) {
+    // V zařízení je tahle session už ukončená, jen se to do DB ještě nedostalo. Nesmí ožít,
+    // nová hra zatím poběží z dat v zařízení.
+    const isClosing = readAll().some(
+      (r) => r.dirty && r.remoteId === remote.id && r.session.status !== 'active'
+    );
+    if (isClosing) throw new TimeoutError();
     if (local?.remoteId === remote.id) {
       const session = { ...remote, id: local.session.id };
       write({ ...local, session });
@@ -316,10 +342,14 @@ async function startOnline(
 }
 
 // Vrátí rozehranou session, nebo založí novou. Bez signálu pracuje jen s daty v zařízení.
-export async function startPlayerSession(userId: string, gameId: string): Promise<GameSession> {
+export async function startPlayerSession(
+  userId: string,
+  gameId: string,
+  seed: SessionSeed | null = null
+): Promise<GameSession> {
   // Stejné ID pro online i offline cestu: když insert projde až po vypršení limitu,
   // pozdější synchronizace pozná vlastní řádek
-  const fresh = newSession(userId, gameId);
+  const fresh = newSession(userId, gameId, seed);
 
   if (!isOffline()) {
     let late = false;

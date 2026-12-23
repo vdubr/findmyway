@@ -31,6 +31,9 @@ V Supabase SQL Editoru postupně spusťte:
 6. `supabase/migrations/007_checkpoint_secrets.sql`
 7. `supabase/migrations/008_hide_profile_emails.sql`
 8. `supabase/migrations/009_restrict_client_writes.sql`
+9. `supabase/migrations/010_checkpoint_images_policies.sql`
+10. `supabase/migrations/011_loose_puzzle_answers.sql`
+11. `supabase/migrations/012_policy_performance_and_cleanup.sql`
 
 Ukázková hra pro vývoj je v `supabase/seed.example.sql`. Vychází ze schématu před migrací 007
 a před spuštěním je v ní potřeba nahradit ID tvůrce skutečným uživatelem a upravit sloupce řešení.

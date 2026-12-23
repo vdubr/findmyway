@@ -171,12 +171,12 @@ describe('session přihlášeného hráče', () => {
     db.rows.push(remoteRow({ current_checkpoint_index: 4 }));
     db.online = true;
     await syncPendingSessions();
-    expect(db.rows[0].current_checkpoint_index).toBe(4);
+    expect(db.rows[0]?.current_checkpoint_index).toBe(4);
 
     savePlayerSession(session.id, { current_checkpoint_index: 5 });
     await syncPendingSessions();
     expect(db.rows).toHaveLength(1);
-    expect(db.rows[0].current_checkpoint_index).toBe(5);
+    expect(db.rows[0]?.current_checkpoint_index).toBe(5);
   });
 
   it('převezme postup, který hráč udělal na jiném zařízení', async () => {
@@ -190,10 +190,10 @@ describe('session přihlášeného hráče', () => {
     db.authenticated = false;
     savePlayerSession(session.id, { current_checkpoint_index: 1 });
     await syncPendingSessions();
-    expect(db.rows[0].current_checkpoint_index).toBe(0);
+    expect(db.rows[0]?.current_checkpoint_index).toBe(0);
     db.authenticated = true;
     await syncPendingSessions();
-    expect(db.rows[0].current_checkpoint_index).toBe(1);
+    expect(db.rows[0]?.current_checkpoint_index).toBe(1);
   });
 
   it('chybu oprávnění při startu online ukáže, nezamaskuje ji offline hrou', async () => {

@@ -55,19 +55,8 @@ V Supabase Dashboard:
 
 #### Migration 003: Storage Setup
 
-- **POZNÁMKA**: Storage buckety a policies se vytvářejí ručně přes Supabase UI (nelze přes SQL Editor)
-- **Status**: ⚠️ **TODO - NEDOKONČENO**
-
-**Postup:**
-
-1. V Supabase Dashboard → **Storage** → **New bucket**
-2. Vytvoř buckety:
-   - `checkpoint-images` (public: true, limit: 5MB)
-   - `avatars` (public: true, limit: 2MB)
-3. **TODO**: Nastav Storage Policies pro oba buckety
-   - Detaily v souboru `supabase/migrations/003_storage_setup.sql`
-   - Policies je potřeba nastavit přes Storage UI nebo Supabase CLI
-   - Prozatím buckety fungují jako veřejné (public), ale chybí přístupová omezení
+- Soubor: `supabase/migrations/003_storage_setup.sql`
+- Buckety `checkpoint-images` a `avatars`; platná pravidla pro obrázky bodů zavádí až migrace 010
 
 #### Migration 005: Player Locations
 
@@ -96,6 +85,17 @@ V Supabase Dashboard:
 - **Po aplikaci přegenerovat `src/lib/database.types.ts`** – část typů je doplněná ručně podle migrace
 - Klient po migraci 007 už sloupec `secret_solution` nepoužívá – nasadit migraci a novou verzi
   aplikace společně
+
+#### Migration 010–012
+
+- `010_checkpoint_images_policies.sql` – obrázky bodů nahrává, mění a maže jen tvůrce hry
+  (cesta `{game_id}/{checkpoint_id}/{soubor}`), nejvýš 5 MB, jen JPEG/PNG/WebP/GIF
+- `011_loose_puzzle_answers.sql` – otisk odpovědi bez diakritiky (`answer_hash_loose`)
+- `012_policy_performance_and_cleanup.sql` – rychlejší pravidla, zbytečné indexy, práva k funkcím,
+  výchozí jméno hráče bez části e-mailu
+
+Celou řadu migrací a výsledná práva ověřuje `src/scenarios/database.test.ts` nad Postgresem
+v paměti (PGlite), bez připojení k projektu.
 
 ### Krok 4: Ověření
 
@@ -271,32 +271,6 @@ Generuje veřejnou URL pro obrázek checkpointu.
 Generuje veřejnou URL pro avatar uživatele.
 
 ## 📝 Poznámky
-
-## ⚠️ TODO: Storage Policies (NEDOKONČENO)
-
-**Status**: Storage buckety `checkpoint-images` a `avatars` jsou vytvořené, ale **nemají nastavené přístupové politiky**.
-
-**Co chybí:**
-
-- RLS policies pro omezení upload/delete operací
-- Pouze tvůrci her by měli moci nahrávat obrázky ke svým checkpointům
-- Pouze vlastníci profilů by měli moci nahrávat své avatary
-
-**Jak to dodělat:**
-
-1. **Přes Supabase UI**: Storage → vyber bucket → Policies → New Policy
-   - Detaily politik jsou v `supabase/migrations/003_storage_setup.sql`
-2. **Přes Supabase CLI**: Použij příkazy z migrace 003
-3. **Přes SQL**: Vyžaduje superuser oprávnění (nelze z běžného SQL Editoru)
-
-**Současný stav:**
-
-- ✅ Buckety jsou veřejné → všichni mohou **číst** obrázky
-- ⚠️ Chybí omezení → kdokoliv autentifikovaný může **nahrávat/mazat** (není ideální pro produkci)
-
-**Priorita**: Střední - funkčnost aplikace to neovlivní, ale je to security risk pro produkci.
-
----
 
 ### Google OAuth Setup
 

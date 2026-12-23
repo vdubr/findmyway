@@ -27,6 +27,24 @@ export async function hashPuzzleAnswer(answer: string | null | undefined): Promi
   return normalized ? sha256Hex(normalized) : null;
 }
 
+// Shovívavá podoba odpovědi: bez diakritiky, nadbytečných mezer a koncové interpunkce –
+// na telefonu v terénu se háčky často nepíšou. Shodné s SQL funkcí normalize_loose_answer
+// v supabase/migrations/011_loose_puzzle_answers.sql.
+export function normalizeLooseAnswer(answer: string): string {
+  return answer
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[ \t\n\r\u00a0]+/g, ' ')
+    .replace(/[ .,!?]+$/, '')
+    .replace(/^ /, '');
+}
+
+export async function hashLooseAnswer(answer: string | null | undefined): Promise<string | null> {
+  const normalized = normalizeLooseAnswer(answer ?? '');
+  return normalized ? sha256Hex(normalized) : null;
+}
+
 // DMS souřadnice jako celkový počet sekund se znaménkem (S/W záporné), sekundy zaokrouhlené
 export function dmsToSignedSeconds(dms: CoordinateDMS): number {
   const sign = dms.direction === 'S' || dms.direction === 'W' ? -1 : 1;
@@ -40,9 +58,15 @@ export async function hashDms(dms: CoordinateDMS): Promise<string> {
   return sha256Hex(String(dmsToSignedSeconds(dms)));
 }
 
-export async function verifyPuzzleAnswer(answer: string, answerHash: string): Promise<boolean> {
+export async function verifyPuzzleAnswer(
+  answer: string,
+  answerHash: string,
+  looseHash?: string | null
+): Promise<boolean> {
   const hash = await hashPuzzleAnswer(answer);
-  return hash !== null && hash === answerHash;
+  if (hash !== null && hash === answerHash) return true;
+  if (!looseHash) return false; // hra uložená v zařízení před migrací 011
+  return (await hashLooseAnswer(answer)) === looseHash;
 }
 
 // Tolerance ±toleranceSeconds se řeší porovnáním hashů sousedních hodnot –

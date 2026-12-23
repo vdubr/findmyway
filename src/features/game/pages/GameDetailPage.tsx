@@ -99,9 +99,10 @@ export default function GameDetailPage() {
 
   // Střed mapy = první checkpoint (nebo centroid při zobrazení všech)
   const mapCenter = useMemo(() => {
-    if (!sortedCheckpoints.length) return undefined;
+    const first = sortedCheckpoints[0];
+    if (!first) return undefined;
     if (!showAllWaypoints) {
-      return { latitude: sortedCheckpoints[0].latitude, longitude: sortedCheckpoints[0].longitude };
+      return { latitude: first.latitude, longitude: first.longitude };
     }
     const lats = sortedCheckpoints.map((cp) => cp.latitude);
     const lons = sortedCheckpoints.map((cp) => cp.longitude);

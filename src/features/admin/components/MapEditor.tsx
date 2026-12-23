@@ -178,7 +178,7 @@ export default function MapEditor({ onSave, isLoading = false }: MapEditorProps)
 
   const handleTouchEnd = (e: TouchEvent) => {
     const touch = e.changedTouches[0];
-    const toIndex = getIndexFromPoint(touch.clientX, touch.clientY);
+    const toIndex = touch ? getIndexFromPoint(touch.clientX, touch.clientY) : null;
     const fromIndex = dragIndexRef.current;
     if (fromIndex !== null && toIndex !== null && fromIndex !== toIndex) {
       reorderCheckpoints(fromIndex, toIndex);
@@ -199,7 +199,7 @@ export default function MapEditor({ onSave, isLoading = false }: MapEditorProps)
       if (dragIndexRef.current === null) return;
       e.preventDefault();
       const touch = e.touches[0];
-      const idx = getIndexFromPoint(touch.clientX, touch.clientY);
+      const idx = touch ? getIndexFromPoint(touch.clientX, touch.clientY) : null;
       if (idx !== null) setDragOverIndex(idx);
     };
     list.addEventListener('touchmove', onTouchMove, { passive: false });

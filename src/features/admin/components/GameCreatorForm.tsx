@@ -211,7 +211,7 @@ export default function GameCreatorForm({
                   disabled={isLoading}
                 />
               }
-              label="Veřejná hra (viditelná pro všechny)"
+              label="Veřejná hra (vypnutou uvidíte a zahrajete jen vy, ani přes odkaz ji nikdo neotevře)"
             />
 
             {/* Zobrazit radius checkpointu */}

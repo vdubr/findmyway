@@ -18,7 +18,7 @@ import {
   Tabs,
 } from '@mui/material';
 import { useEffect, useState } from 'react';
-import { Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Navigate, useBlocker, useNavigate, useParams } from 'react-router-dom';
 import ErrorDisplay from '../../../components/ErrorDisplay';
 import LoadingSpinner from '../../../components/LoadingSpinner';
 import { deleteGame, updateGame } from '../../../lib/api';
@@ -31,7 +31,7 @@ import GameCreatorForm from '../components/GameCreatorForm';
 import LivePlayersMap from '../components/LivePlayersMap';
 import MapEditor from '../components/MapEditor';
 import { useSaveGame } from '../hooks/useSaveGame';
-import { useGameEditorStore } from '../store/gameEditorStore';
+import { describeUnplayable, useGameEditorStore } from '../store/gameEditorStore';
 
 // Mapovani URL segmentu na tab hodnoty
 type TabValue = 'base' | 'checkpoints' | 'demo';
@@ -102,6 +102,7 @@ export default function AdminEditPage() {
     updateCurrentGame,
     setCurrentGame,
     selectCheckpoint,
+    hasUnsavedChanges,
     reset,
   } = useGameEditorStore();
 
@@ -112,6 +113,19 @@ export default function AdminEditPage() {
   const isNewGame = gameId === 'new';
 
   const { user } = useAuth();
+
+  // Neuložené změny: odchod z editoru se zeptá, přepínání tabů téže hry ne
+  const blocker = useBlocker(
+    ({ nextLocation }) =>
+      hasUnsavedChanges() && !nextLocation.pathname.startsWith(`/games/${gameId}/edit/`)
+  );
+  useEffect(() => {
+    const warnBeforeClose = (event: BeforeUnloadEvent) => {
+      if (hasUnsavedChanges()) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', warnBeforeClose);
+    return () => window.removeEventListener('beforeunload', warnBeforeClose);
+  }, [hasUnsavedChanges]);
 
   // Nacist hru z API pri mountu (jen pro existujici hry); nova hra = reset storu.
   // Při odchodu z editoru store vyčistit – jinak by se po návratu ukázal starý
@@ -179,9 +193,19 @@ export default function AdminEditPage() {
   // Prepnout publikaci
   const handleTogglePublish = async () => {
     if (!currentGame?.id) return;
+    const newStatus = currentGame.status === 'published' ? 'draft' : 'published';
+    if (newStatus === 'published') {
+      // Publikuje se stav v databázi, ne rozdělaná práce v editoru
+      const problem =
+        describeUnplayable(tempCheckpoints) ||
+        (hasUnsavedChanges() && 'Nejdřív uložte změny, pak hru zveřejněte.');
+      if (problem) {
+        setActionError(problem);
+        return;
+      }
+    }
     try {
       setIsPublishing(true);
-      const newStatus = currentGame.status === 'published' ? 'draft' : 'published';
       await updateGame(currentGame.id, { status: newStatus });
       setCurrentGame({ ...currentGame, status: newStatus });
     } catch (err) {
@@ -399,6 +423,20 @@ export default function AdminEditPage() {
           <Button onClick={() => setDeleteDialogOpen(false)}>Zrušit</Button>
           <Button onClick={handleDeleteConfirm} color="error" variant="contained">
             Smazat
+          </Button>
+        </DialogActions>
+      </Dialog>
+
+      {/* Odchod s neuloženými změnami */}
+      <Dialog open={blocker.state === 'blocked'} onClose={() => blocker.reset?.()}>
+        <DialogTitle>Odejít bez uložení?</DialogTitle>
+        <DialogContent>
+          <DialogContentText>Neuložené změny ve hře se ztratí.</DialogContentText>
+        </DialogContent>
+        <DialogActions>
+          <Button onClick={() => blocker.reset?.()}>Zůstat v editoru</Button>
+          <Button onClick={() => blocker.proceed?.()} color="error" variant="contained">
+            Zahodit změny
           </Button>
         </DialogActions>
       </Dialog>

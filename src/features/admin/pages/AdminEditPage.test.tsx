@@ -1,7 +1,7 @@
 // Integrační test editoru: tlačítko Uložit hru musí zavolat uložení do DB
 // a při chybě nesmí rozpracovanou hru zahodit
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { createMemoryRouter, Outlet, RouterProvider, useLocation } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '../../../lib/api';
 import type { Game } from '../../../types';
@@ -73,16 +73,26 @@ function LocationProbe() {
 }
 
 function renderEditor(path: string) {
-  return render(
-    <MemoryRouter initialEntries={[path]}>
-      <Routes>
-        <Route path="/games/:gameId/edit/:tab" element={<AdminEditPage />} />
-        <Route path="/games/:gameId" element={<div>detail hry</div>} />
-        <Route path="/games" element={<div>přehled her</div>} />
-      </Routes>
-      <LocationProbe />
-    </MemoryRouter>
+  // Data router jako v App.tsx – editor používá useBlocker
+  const router = createMemoryRouter(
+    [
+      {
+        element: (
+          <>
+            <Outlet />
+            <LocationProbe />
+          </>
+        ),
+        children: [
+          { path: '/games/:gameId/edit/:tab', element: <AdminEditPage /> },
+          { path: '/games/:gameId', element: <div>detail hry</div> },
+          { path: '/games', element: <div>přehled her</div> },
+        ],
+      },
+    ],
+    { initialEntries: [path] }
   );
+  return render(<RouterProvider router={router} />);
 }
 
 // Nová hra: základní info → mapa → jeden checkpoint (zavřít jeho editor)

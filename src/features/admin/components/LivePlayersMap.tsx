@@ -43,12 +43,8 @@ export default function LivePlayersMap({ game, open, onClose }: LivePlayersMapPr
         setCheckpoints(data);
 
         // Nastavit centrum mapy na prvni checkpoint
-        if (data.length > 0) {
-          setMapCenter({
-            latitude: data[0].latitude,
-            longitude: data[0].longitude,
-          });
-        }
+        const first = data[0];
+        if (first) setMapCenter({ latitude: first.latitude, longitude: first.longitude });
       } catch (err) {
         if (!cancelled) {
           console.error('Chyba při načítání checkpointů:', err);

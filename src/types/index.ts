@@ -52,6 +52,7 @@ export interface Checkpoint {
   is_fake: boolean; // Falešný checkpoint (zatím bez vlivu na průběh hry)
   // Řešení úkolu dostává hráč jen jako SHA-256 hash (viz utils/answerCheck.ts a migrace 007)
   answer_hash: string | null; // hádanka (type 'puzzle')
+  answer_hash_loose?: string | null; // totéž bez diakritiky a nadbytečných mezer
   solution_lat_hash: string | null; // souřadnice dalšího bodu (type 'input')
   solution_lng_hash: string | null;
   created_at: string;
@@ -108,6 +109,8 @@ export interface SessionMetadata {
   hints_used: number;
   wrong_attempts: number;
   checkpoints_completed: string[]; // Array of checkpoint IDs
+  checkpoints_skipped?: string[]; // přeskočené body (do skóre se nepočítají)
+  reached_checkpoint_id?: string | null; // hráč už na bod dorazil, jen nedořešil úkol
 }
 
 export interface CheckpointCompletion {

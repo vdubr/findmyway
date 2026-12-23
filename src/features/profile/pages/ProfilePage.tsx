@@ -201,7 +201,7 @@ export default function ProfilePage() {
               boxShadow: '0 4px 14px rgba(30, 122, 79, 0.18)',
             }}
           >
-            {displayName[0].toUpperCase()}
+            {displayName.charAt(0).toUpperCase()}
           </Avatar>
           <Typography variant="h2" component="h1" sx={{ wordBreak: 'break-word' }}>
             {displayName}

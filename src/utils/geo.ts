@@ -45,9 +45,10 @@ export function isWithinRadius(
  */
 export function routeLength(points: GeoLocation[]): number | undefined {
   if (points.length < 2) return undefined;
-  let total = 0;
-  for (let i = 1; i < points.length; i++) total += calculateDistance(points[i - 1], points[i]);
-  return total;
+  return points.reduce((total, point, i) => {
+    const previous = points[i - 1];
+    return previous ? total + calculateDistance(previous, point) : total;
+  }, 0);
 }
 
 /**

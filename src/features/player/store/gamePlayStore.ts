@@ -1,14 +1,8 @@
 // Zustand store pro herní stav během hraní
 import { create } from 'zustand';
 import { completeGameSession, updateSessionProgress } from '../../../lib/api';
-import type {
-  Checkpoint,
-  CheckpointCompletion,
-  Game,
-  GameSession,
-  GPSPosition,
-  SessionMetadata,
-} from '../../../types';
+import { countCompleted, nextUnvisitedIndex, resolveCheckpointIndex } from '../../../lib/progress';
+import type { Checkpoint, Game, GameSession, GPSPosition, SessionMetadata } from '../../../types';
 import { MAX_ARRIVAL_ACCURACY } from '../../../utils/constants';
 import { calculateDistance } from '../../../utils/geo';
 
@@ -34,16 +28,16 @@ interface GamePlayState {
   isArrivalUncertain: boolean;
   checkpointReached: boolean;
 
-  // Completions
-  completions: CheckpointCompletion[];
-
   // UI state
   showCheckpointContent: boolean;
   showVictory: boolean;
 
   // Actions
-  initGame: (game: Game, checkpoints: Checkpoint[], session: GameSession) => void;
+  // session null = ukázkové hraní v editoru, nic se neukládá
+  initGame: (game: Game, checkpoints: Checkpoint[], session: GameSession | null) => void;
   updateUserPosition: (position: GPSPosition) => void;
+  // Hráč je na aktuálním bodě (GPS, nebo tlačítko v ukázkovém hraní)
+  reachCheckpoint: () => void;
   // checkpointId: pojistka proti dvojímu splnění – akce se ignoruje, pokud už je aktuální jiný bod
   completeCurrentCheckpoint: (checkpointId?: string) => void;
   skipCheckpoint: (checkpointId?: string) => void;
@@ -75,22 +69,22 @@ export const useGamePlayStore = create<GamePlayState>((set, get) => {
     if (!currentCheckpoint || showVictory) return;
     if (checkpointId && checkpointId !== currentCheckpoint.id) return;
 
-    const nextIndex = currentCheckpointIndex + 1;
-    const isLast = nextIndex >= checkpoints.length;
+    const metadata = session?.metadata ?? EMPTY_METADATA;
+    const visitedKey = skipped ? 'checkpoints_skipped' : 'checkpoints_completed';
+    const nextMetadata: SessionMetadata = {
+      ...metadata,
+      [visitedKey]: [...new Set([...(metadata[visitedKey] ?? []), currentCheckpoint.id])],
+      reached_checkpoint_id: null,
+    };
+    // Bod splněný dřív (tvůrce mezitím změnil pořadí) se podruhé nehraje
+    const nextIndex = nextUnvisitedIndex(checkpoints, nextMetadata, currentCheckpointIndex + 1);
+    const nextCheckpoint = checkpoints[nextIndex] ?? null;
+    const isLast = nextCheckpoint === null;
 
     if (session) {
-      const metadata = session.metadata ?? EMPTY_METADATA;
-      const completedIds = metadata.checkpoints_completed ?? [];
-      const nextMetadata: SessionMetadata = {
-        ...metadata,
-        checkpoints_completed:
-          skipped || completedIds.includes(currentCheckpoint.id)
-            ? completedIds
-            : [...completedIds, currentCheckpoint.id],
-      };
       const savedIndex = isLast ? currentCheckpointIndex : nextIndex;
       // Skóre = počet checkpointů splněných bez přeskočení
-      const score = nextMetadata.checkpoints_completed.length;
+      const score = countCompleted(checkpoints, nextMetadata);
 
       set({
         session: { ...session, current_checkpoint_index: savedIndex, metadata: nextMetadata },
@@ -111,7 +105,7 @@ export const useGamePlayStore = create<GamePlayState>((set, get) => {
 
     set({
       currentCheckpointIndex: nextIndex,
-      currentCheckpoint: checkpoints[nextIndex],
+      currentCheckpoint: nextCheckpoint,
       showCheckpointContent: false,
       checkpointReached: false,
       isInCheckpointRadius: false,
@@ -135,26 +129,52 @@ export const useGamePlayStore = create<GamePlayState>((set, get) => {
     isInCheckpointRadius: false,
     isArrivalUncertain: false,
     checkpointReached: false,
-    completions: [],
     showCheckpointContent: false,
     showVictory: false,
 
     initGame: (game, checkpoints, session) => {
-      // Index ze session omezit na platný rozsah (admin mohl mezitím checkpointy smazat)
-      const maxIndex = Math.max(checkpoints.length - 1, 0);
-      const index = Math.min(Math.max(session.current_checkpoint_index ?? 0, 0), maxIndex);
+      const metadata = session?.metadata ?? EMPTY_METADATA;
+      const resolved = resolveCheckpointIndex(
+        checkpoints,
+        session?.current_checkpoint_index ?? 0,
+        metadata
+      );
+      // Zbývající body tvůrce mezitím smazal – hráč má všechno splněné
+      const isFinished = checkpoints.length > 0 && resolved >= checkpoints.length;
+      const index = Math.min(resolved, Math.max(checkpoints.length - 1, 0));
+      const current = checkpoints[index] ?? null;
       set({
         game,
         checkpoints,
         session,
         currentCheckpointIndex: index,
-        currentCheckpoint: checkpoints[index] ?? null,
+        currentCheckpoint: current,
         showCheckpointContent: false,
-        showVictory: false,
+        showVictory: isFinished,
+        distanceToCheckpoint: null,
         isInCheckpointRadius: false,
         isArrivalUncertain: false,
-        checkpointReached: false,
+        // Rozdělaný úkol zůstane otevřený i po obnovení stránky mimo dosah bodu
+        checkpointReached: current !== null && metadata.reached_checkpoint_id === current.id,
       });
+      if (isFinished && session) {
+        const score = countCompleted(checkpoints, metadata);
+        persistProgress(() => completeGameSession(session.id, score));
+      }
+    },
+
+    reachCheckpoint: () => {
+      const { currentCheckpoint, currentCheckpointIndex, session } = get();
+      if (!currentCheckpoint) return;
+      set({ checkpointReached: true, showCheckpointContent: true });
+      if (!session) return;
+
+      const metadata: SessionMetadata = {
+        ...session.metadata,
+        reached_checkpoint_id: currentCheckpoint.id,
+      };
+      set({ session: { ...session, metadata } });
+      persistProgress(() => updateSessionProgress(session.id, currentCheckpointIndex, metadata));
     },
 
     updateUserPosition: (position) => {
@@ -187,10 +207,7 @@ export const useGamePlayStore = create<GamePlayState>((set, get) => {
 
       // Auto-show checkpoint content when entering radius for the first time
       if (inRadius && !wasInRadius && !get().checkpointReached) {
-        set({
-          checkpointReached: true,
-          showCheckpointContent: true,
-        });
+        get().reachCheckpoint();
       }
     },
 
@@ -221,7 +238,6 @@ export const useGamePlayStore = create<GamePlayState>((set, get) => {
         isInCheckpointRadius: false,
         isArrivalUncertain: false,
         checkpointReached: false,
-        completions: [],
         showCheckpointContent: false,
         showVictory: false,
       }),
